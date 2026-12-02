@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+## 0.23.0 — 2026-12-01
+
+- A stream opened with `url` is identified by its path and a digest: the sign-in token in its query is no longer
+  written into the cross-tab `localStorage` key and channel name. Consumers: none to change.
+- `holdErrorToasts()` (`./mutation`): a surface that shows a write's refusal itself (a confirm dialog) holds
+  mutation error toasts while it runs the write and claims its error, so the refusal is presented once;
+  a toast of any other write is shown on release or after a second. A hook that toasts its own error uses
+  `showErrorToast(error, text)` so the toast can be claimed. Additive.
+  Test: `tests/query/error-toast-hold.test.tsx`.
+
 ## 0.22.1 (2026-11-21)
 
 - `createCrudHooks({ defaults: { invalidates } })`: extra query-key prefixes every create / update / delete

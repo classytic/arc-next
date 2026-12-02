@@ -39,7 +39,7 @@ configureToast({ success: toast.success, error: toast.error });
 configureNavigation(useRouter);
 ```
 
-Without `configureToast`, mutation feedback is a silent no-op (0.12+) — the SDK never writes to your console; errors still reach `onError` / the rejected promise.
+Without `configureToast`, mutation feedback is a silent no-op (0.12+) — the SDK never writes to your console; errors still reach `onError` / the rejected promise. A surface that shows a refusal itself (a confirm dialog) takes `const hold = holdErrorToasts()`, calls `hold.claim(error)` in its catch and `hold.release()` in `finally`, so the refusal is shown once; a hook that toasts its own error calls `showErrorToast(error, text)`.
 
 > **Targets:** React 19 browser apps, Next.js App Router (Server Components, streaming SSR, edge cache), and React Native / Expo for the core surface: see [Expo / React Native](#expo--react-native).
 

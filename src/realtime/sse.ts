@@ -1253,6 +1253,19 @@ export function subscribeToEvents<TData = unknown>(
 // ============================================================================
 
 /**
+ * A caller-built URL as a stream identity: its path and a digest of the rest. A query may carry a token, and the
+ * identity names a `localStorage` key and a `BroadcastChannel`, where a token must never be written.
+ */
+function streamIdentity(url: string): string {
+  const cut = url.search(/[?#]/);
+  if (cut === -1) return url;
+  let digest = 0x811c9dc5;
+  for (let i = 0; i < url.length; i += 1)
+    digest = Math.imul(digest ^ url.charCodeAt(i), 0x01000193) >>> 0;
+  return `${url.slice(0, cut)}~${digest.toString(36)}`;
+}
+
+/**
  * Subscribe to Arc server-sent events for real-time cache invalidation.
  *
  * Uses the browser's native `EventSource` for automatic reconnection
@@ -1375,7 +1388,7 @@ export function useEventStream<TData = unknown>(
    * the channel name. Derived from the ENDPOINT, not the built URL, so a
    * per-tab token or org param cannot split one stream into several elections.
    */
-  const channelName = `arc-next.sse.${resource ?? path ?? url ?? "/events/stream"}`;
+  const channelName = `arc-next.sse.${resource ?? path ?? (url === undefined ? "/events/stream" : streamIdentity(url))}`;
   /**
    * Sharing needs a relay. Without `BroadcastChannel` (React Native, old
    * webviews) a follower could never receive anything, so every instance

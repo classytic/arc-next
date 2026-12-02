@@ -1339,6 +1339,18 @@ describe("cross-tab sharing", () => {
       expect(OpenEventSource.latest().url).toContain("lastEventId=5");
     });
 
+    it("a token in a caller-built url reaches the server, never a storage key, and distinct urls stay distinct streams", () => {
+      localStorage.clear();
+      const open = (url: string) =>
+        renderHook(() => useEventStream({ url }), { wrapper: createWrapper(qc) });
+      open("http://api.test/stream?token=SECRET-1&orgId=a");
+      open("http://api.test/stream?token=SECRET-1&orgId=b");
+      expect(OpenEventSource.latest().url).toContain("SECRET-1");
+      const keys = Object.keys(localStorage).filter((k) => k.startsWith("arc-next.leader."));
+      expect(new Set(keys).size).toBe(2);
+      for (const key of keys) expect(key).not.toContain("SECRET-1");
+    });
+
     it("a follower that takes over resumes from the leader's last cursor", async () => {
       const leader = renderHook(() => useEventStream(resumeOpts), { wrapper: createWrapper(qc) });
       renderHook(() => useEventStream(resumeOpts), { wrapper: createWrapper(qc) });

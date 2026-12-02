@@ -30,7 +30,7 @@ const BUDGETS = {
   "./api": 24_000, // raised 0.22: client.ts identity + header merge, BaseApi.identity (23,600 B gz); raised 0.18: uuid fallback + stream config in the client.ts closure
   "./cache": 6_000,
   "./query": 30_000,
-  "./mutation": 21_000, // raised 0.22: client.ts identity + header merge, variable-aware optimistic key sets (20,808 B gz)
+  "./mutation": 21_800, // raised 0.22: client.ts identity + header merge, variable-aware optimistic key sets; raised: holdErrorToasts (21,511 B gz)
   "./hooks": 53_500, // 0.22: see "."; // raised 0.17: change events (./events) + shared auth gate (./auth-gate); raised 0.18: React Native runtime + sse.ts header-transport wiring (see "."); Unreleased: ./sse loaded lazily (see ".")
   "./query-client": 20_500, // raised 0.22: makeQueryClient + networkMode/redaction defaults, TanStack retry forms, client.ts identity + header merge (20,256 B gz); raised 0.12: timeout/jitter/Retry-After landed in the client.ts closure; raised 0.18: uuid fallback + stream config
   "./query-options": 33_500, // raised 0.22: write mutationOptions, count, preset dispatch, auth/scope context, identity resolved before the key (33,094 B gz)

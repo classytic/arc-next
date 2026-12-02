@@ -99,6 +99,72 @@ export function getToastHandler(): ToastHandler {
   return toastHandler;
 }
 
+/** A claim on the error toasts of one write: what {@link holdErrorToasts} returns. */
+export interface ErrorToastHold {
+  /** This error is shown by the caller: its held toast is dropped. An error that wraps it (`cause`) counts as it. */
+  claim(error: unknown): void;
+  /** Ends the hold: every held toast that was not claimed is shown. Safe to call twice. */
+  release(): void;
+}
+
+interface HeldToast {
+  error: unknown;
+  show: () => void;
+}
+
+/** The longest an unclaimed toast waits: a rejection reaches its caller in the same turn, a long hold is another write's. */
+const HELD_TOAST_MAX_MS = 1000;
+const openHolds = new Set<object>();
+const heldToasts = new Set<HeldToast>();
+
+/**
+ * Hold mutation error toasts while a surface that shows its own refusal (a confirm dialog) runs a write, so the
+ * refusal is presented once. Matched by error identity: a toast of any other write is shown on release, or after a
+ * second, never lost. Pinned by `tests/query/error-toast-hold.test.tsx`.
+ *
+ * @example
+ * const hold = holdErrorToasts();
+ * try { await post.mutateAsync(vars); }
+ * catch (error) { hold.claim(error); setDialogError(error); }
+ * finally { hold.release(); }
+ */
+export function holdErrorToasts(): ErrorToastHold {
+  const hold = {};
+  openHolds.add(hold);
+  return {
+    claim(error) {
+      const chain = new Set<unknown>();
+      for (let e = error; e && typeof e === "object" && !chain.has(e); e = (e as Error).cause)
+        chain.add(e);
+      for (const toast of [...heldToasts]) if (chain.has(toast.error)) heldToasts.delete(toast);
+    },
+    release() {
+      openHolds.delete(hold);
+      if (openHolds.size > 0) return;
+      for (const toast of [...heldToasts]) showHeld(toast);
+    },
+  };
+}
+
+function showHeld(toast: HeldToast): void {
+  if (heldToasts.delete(toast)) toast.show();
+}
+
+/**
+ * The error toast of a write, for a hook that toasts its own: through the configured handler, and dropped when a
+ * surface that holds error toasts shows this error itself ({@link holdErrorToasts}).
+ */
+export function showErrorToast(error: unknown, text: string, handler?: ToastHandler): void {
+  const show = () => (handler ?? toastHandler).error(text);
+  if (openHolds.size === 0) {
+    show();
+    return;
+  }
+  const toast: HeldToast = { error, show };
+  heldToasts.add(toast);
+  setTimeout(() => showHeld(toast), HELD_TOAST_MAX_MS);
+}
+
 function showToast<TData, TVariables>(
   type: "success" | "error",
   messages: MutationMessages<TData, TVariables> | undefined,
@@ -154,7 +220,7 @@ function showToast<TData, TVariables>(
             : msg
           : defaultMsg;
 
-    activeHandler.error(text);
+    showErrorToast(error, text, handler);
   }
 }
 

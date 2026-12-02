@@ -147,7 +147,7 @@
       "isValidationError",
       "resolveRequestIdentity"
     ],
-    "typesHash": "f8b0ffe410384c72"
+    "typesHash": "2ac7e2b785637c17"
   },
   "./encryption": {
     "runtime": [
@@ -305,21 +305,26 @@
     "runtime": [
       "configureToast",
       "getToastHandler",
+      "holdErrorToasts",
+      "showErrorToast",
       "useMutationWithTransition",
       "useOptimisticMutation"
     ],
     "types": [
       "CreateOptimisticMutationConfig",
+      "ErrorToastHold",
       "MutationCallbacks",
       "MutationMessages",
       "TransitionMutationConfig",
       "TransitionMutationReturn",
       "configureToast",
       "getToastHandler",
+      "holdErrorToasts",
+      "showErrorToast",
       "useMutationWithTransition",
       "useOptimisticMutation"
     ],
-    "typesHash": "1c33aa0f87c668d8"
+    "typesHash": "dd493d48b325a0e9"
   },
   "./hooks": {
     "runtime": [
