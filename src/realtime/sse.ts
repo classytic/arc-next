@@ -407,12 +407,13 @@ interface ProbeResult {
 async function probeConnectionFailure(
   url: string,
   retryOn403: boolean,
-  authHeaders: Record<string, string> = {},
+  authHeaders: Record<string, string>,
+  credentials: RequestCredentials,
 ): Promise<ProbeResult> {
   try {
     let res = await fetch(url, {
       method: "HEAD",
-      credentials: "include",
+      credentials,
       headers: authHeaders,
     });
     // Some SSE servers (Fastify's sse, Cloudflare) reject HEAD with 405.
@@ -420,7 +421,7 @@ async function probeConnectionFailure(
     if (res.status === 405) {
       res = await fetch(url, {
         method: "GET",
-        credentials: "include",
+        credentials,
         headers: { ...authHeaders, Range: "bytes=0-0" },
       });
     }
@@ -1093,6 +1094,8 @@ export function subscribeToEvents<TData = unknown>(
           buildUrl(),
           retryOn403,
           _getStreamConfig().streamAuth === "header" ? arcAuthHeaders() : {},
+          // The probe sends what the stream sends: cookies only in cookie mode.
+          credentials ? "include" : "omit",
         )
           .then((verdict) => {
             if (manualClose || seq !== connectSeq) return;

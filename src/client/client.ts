@@ -523,9 +523,11 @@ export interface ClientConfig {
    * Send `x-arc-scope: platform` on every request. Triggers arc's elevated-scope
    * upgrade (member → elevated) when the caller has the appropriate permission.
    * Use sparingly — typically only for internal admin tooling.
+   * A function is read on every request, so a visible "act as platform admin" switch
+   * flips it without reconfiguring the client.
    * Per-request override: set `elevated: true | false` on `RequestOptions`.
    */
-  elevated?: boolean;
+  elevated?: boolean | (() => boolean);
   /**
    * Per-attempt request timeout in ms. When set (> 0), every fetch attempt is
    * aborted after this long and fails with a retryable `TimeoutError` —
@@ -768,6 +770,11 @@ export function configureClient(config: ClientConfig): void {
   clientConfig = config;
 }
 
+/** A client's `elevated` setting as of this request: a function is called, absent is `false`. */
+function resolveElevated(setting: ClientConfig["elevated"]): boolean {
+  return typeof setting === "function" ? setting() : (setting ?? false);
+}
+
 /**
  * Get the configured auth mode. Returns 'bearer' if not configured.
  */
@@ -870,6 +877,12 @@ export interface AuthConfig {
    */
   getToken?: () => string | null;
   getOrgId?: () => string | null;
+  /**
+   * While the app is still resolving the caller's organization (a dashboard picking its branch), a promise that
+   * settles once it has; otherwise `null`. A request whose organization comes from {@link getOrgId} waits for it,
+   * so it never leaves without the header and is refused; a request naming its organization (or `null`) does not wait.
+   */
+  awaitOrg?: () => Promise<void> | null;
   /** Custom auth header name. Used when authMode is 'header'. Default: 'x-api-key' */
   headerName?: string;
   /**
@@ -1569,16 +1582,27 @@ export function createAuthAwareClient(overrides: Partial<ArcClientConfig> = {}):
       if (resolved.token === undefined && !named(resolved, cfg, authName)) {
         resolved.token = readToken(authGetToken);
       }
+      const send = (): Promise<T> => {
+        if (cfg.authMode === "header" && resolved.token) {
+          resolved.headerOptions = mergeHeaders(resolved.headerOptions, {
+            [authName]: resolved.token,
+          });
+          resolved.token = undefined;
+        }
+        return executeRequest<T>(cfg, method, endpoint, resolved);
+      };
       if (resolved.organizationId === undefined && !named(resolved, cfg, ORG_HEADER)) {
+        // A request that takes the configured organization waits while the app is still resolving it.
+        const pending = getOrgId ? null : authConfig?.awaitOrg?.();
+        if (pending) {
+          return pending.then(() => {
+            resolved.organizationId = authGetOrgId();
+            return send();
+          });
+        }
         resolved.organizationId = authGetOrgId();
       }
-      if (cfg.authMode === "header" && resolved.token) {
-        resolved.headerOptions = mergeHeaders(resolved.headerOptions, {
-          [authName]: resolved.token,
-        });
-        resolved.token = undefined;
-      }
-      return executeRequest<T>(cfg, method, endpoint, resolved);
+      return send();
     },
     // `config` is the snapshot frozen at construction — kept for the
     // `hasGlobalStaticAuth` / `internalApiKey` heuristic in `createCrudHooks`.
@@ -1991,7 +2015,7 @@ async function executeAttempt<T = unknown>(
     }
 
     // Per-request `elevated` overrides client-level config (false suppresses, true forces).
-    const elevatedActive = elevated ?? config.elevated ?? false;
+    const elevatedActive = elevated ?? resolveElevated(config.elevated);
     if (elevatedActive) {
       setHeader(headers, "x-arc-scope", "platform");
     }
@@ -2252,6 +2276,7 @@ export async function handleApiRequest<T = unknown>(
       resolved.token = readToken(authConfig.getToken);
     }
     if (resolved.organizationId === undefined && !named(resolved, clientConfig, ORG_HEADER)) {
+      await authConfig.awaitOrg?.();
       resolved.organizationId = authConfig.getOrgId?.() ?? null;
     }
     return executeRequest<T>(clientConfig, method, endpoint, resolved);

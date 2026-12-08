@@ -284,7 +284,9 @@ function uploadAttempt<TResult = unknown>(options: UploadWithProgressOptions): P
       }
     }
     if (orgId) builtHeaders["x-organization-id"] = orgId;
-    if (elevated ?? client?.config?.elevated) builtHeaders["x-arc-scope"] = "platform";
+    const configured = client?.config?.elevated;
+    if (elevated ?? (typeof configured === "function" ? configured() : configured))
+      builtHeaders["x-arc-scope"] = "platform";
     if (idempotencyKey) builtHeaders["Idempotency-Key"] = idempotencyKey;
     if (client?.config?.apiVersion) builtHeaders["Accept-Version"] = client.config.apiVersion;
     if (client?.config?.internalApiKey)

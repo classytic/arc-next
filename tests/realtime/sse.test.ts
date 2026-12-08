@@ -833,6 +833,23 @@ describe("rate limits", () => {
       handle.close();
     });
 
+    it("the probe sends the stream's credentials: none in bearer mode, cookies only when the stream sends them", async () => {
+      const fetchMock = vi.fn().mockResolvedValue({ status: 503, headers: { get: () => null } });
+      (globalThis as Record<string, unknown>).fetch = fetchMock;
+      const bearer = subscribeToEvents({ resource: "n" });
+      FakeES.instances.at(-1)!.onerror?.(new Event("error"));
+      await flush();
+      expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ credentials: "omit" });
+      bearer.close();
+
+      fetchMock.mockClear();
+      const cookie = subscribeToEvents({ resource: "n", withCredentials: true });
+      FakeES.instances.at(-1)!.onerror?.(new Event("error"));
+      await flush();
+      expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ credentials: "include" });
+      cookie.close();
+    });
+
     it("a successful open restores the probe budget, so a later drop is diagnosed too", async () => {
       // Regression: `sseProbes` never reset, so after the first probe every later
       // failure on a long-lived stream went straight to backoff — a 429 included.

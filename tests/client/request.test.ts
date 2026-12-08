@@ -3139,6 +3139,28 @@ describe("error codes, tier gate and platform elevation", () => {
       expect(headers["x-arc-scope"]).toBe("platform");
     });
 
+    it("client-level elevated as a function is read on every request", async () => {
+      fetchMock.mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ success: true, data: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+      );
+      let on = false;
+      configureClient({ baseUrl: "http://api.test", elevated: () => on });
+      const api = createCrudApi("todos");
+      await api.getAll();
+      on = true;
+      await api.getAll();
+      const scopeOf = (i: number) =>
+        ((fetchMock.mock.calls[i]![1] as RequestInit).headers as Record<string, string>)[
+          "x-arc-scope"
+        ];
+      expect(scopeOf(0)).toBeUndefined();
+      expect(scopeOf(1)).toBe("platform");
+    });
+
     it("per-request elevated: true sends x-arc-scope", async () => {
       configureClient({ baseUrl: "http://api.test" });
       const api = createCrudApi("todos");

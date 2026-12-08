@@ -54,10 +54,13 @@ interface FetchSuccessContext {
 /**
  * Better Auth client `fetchOptions` for bearer mode. The server's `bearer()` plugin issues the token
  * in the `set-auth-token` response header (exposed cross-origin); sign-in also echoes it as the
- * body's `token`. Header first, then body.
+ * body's `token`. Header first, then body. `credentials: "omit"` overrides Better Auth's `"include"`
+ * default: bearer sends no cookie, and a credentialed cross-origin call fails CORS unless the server
+ * allows credentials.
  */
 export function bearerFetchOptions(tokens: TokenStore) {
   return {
+    credentials: "omit" as const,
     auth: { type: "Bearer" as const, token: () => tokens.get() ?? undefined },
     async onSuccess(ctx: FetchSuccessContext) {
       const issued =

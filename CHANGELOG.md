@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.24.0 — 2026-12-09
+
+- `bearerFetchOptions` sets `credentials: "omit"`, overriding Better Auth's `"include"` default, so a bearer client reaches a cross-origin API that does not allow credentials. The SSE failure probe sends the stream's own credentials (`"omit"` unless `withCredentials` / cookie mode), not always `"include"`. Tests: `tests/auth/auth-token.test.ts`, `tests/realtime/sse.test.ts`.
+
+- `configureAuth({ awaitOrg })`: while the app is resolving the caller's organization (a dashboard picking its branch), a promise; a request whose organization comes from `getOrgId` waits for it instead of leaving without `x-organization-id` and being refused. A request naming its organization (or `null`) does not wait. Additive. Test: `tests/client/await-org.test.ts`.
+
+- `ClientConfig.elevated` also takes a function, read on every request (and every upload), so a visible
+  "act as platform admin" switch sends `x-arc-scope: platform` without reconfiguring the client. Additive.
+  Test: `tests/client/request.test.ts` ("client-level elevated as a function").
+
 ## 0.23.0 — 2026-12-01
 
 - A stream opened with `url` is identified by its path and a digest: the sign-in token in its query is no longer

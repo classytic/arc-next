@@ -67,4 +67,8 @@ describe("bearerFetchOptions", () => {
     await options.onSuccess({ response: { headers: { get: () => null } }, data: {} });
     expect(tokens.get()).toBe("from-body"); // a response without a token leaves the session alone
   });
+
+  it("omits credentials, overriding Better Auth's include default so a cross-origin call needs no allow-credentials", () => {
+    expect(bearerFetchOptions(createTokenStore(memory(), "k")).credentials).toBe("omit");
+  });
 });
