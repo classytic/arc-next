@@ -665,7 +665,27 @@ export interface CacheUtils<T> {
   invalidateAggregations: (client: QueryClient, name?: string) => Promise<void>;
   /** {@link invalidateForChange} bound to this resource's keys. */
   invalidateForChange: (client: QueryClient, change: CacheChange) => Promise<void>;
+  /**
+   * Write a host read kept under the resource (`KEYS.custom(name, ...args)`): exactly the entry
+   * `useRouteQuery(hooks, [name, ...args])` reads, so a routes-only resource seeds its detail from
+   * a write's answer without building the key. `data` is the value or an updater of the cached one
+   * (`undefined` from an updater leaves the entry as is).
+   *
+   * @example
+   * hooks.cache.setCustom(queryClient, ["detail", saved._id], saved);
+   * hooks.cache.setCustom<Settings>(queryClient, ["all"], (old) => old && { ...old, theme });
+   */
+  setCustom: <D>(
+    client: QueryClient,
+    key: CustomKey,
+    data: D | ((old: D | undefined) => D | undefined),
+  ) => D | undefined;
+  /** Read the entry `useRouteQuery(hooks, key)` holds. */
+  getCustom: <D>(client: QueryClient, key: CustomKey) => D | undefined;
 }
+
+/** A host read under a resource, as `useRouteQuery` names it: `[name, ...args]`. */
+export type CustomKey = readonly [string, ...unknown[]];
 
 /**
  * Cache read/write/invalidate helpers bound to a key factory. Server-safe: works on a per-request
@@ -687,5 +707,12 @@ export function createCacheUtils<T>(KEYS: QueryKeys): CacheUtils<T> {
     invalidateAggregations: (client, name) =>
       client.invalidateQueries({ queryKey: KEYS.aggregations(name) }),
     invalidateForChange: (client, change) => invalidateForChange(client, KEYS, change),
+    setCustom: <D>(
+      client: QueryClient,
+      [name, ...args]: CustomKey,
+      data: D | ((old: D | undefined) => D | undefined),
+    ) => client.setQueryData<D>(KEYS.custom(name, ...args), data),
+    getCustom: <D>(client: QueryClient, [name, ...args]: CustomKey) =>
+      client.getQueryData<D>(KEYS.custom(name, ...args)),
   };
 }

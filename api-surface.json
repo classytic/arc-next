@@ -18,10 +18,11 @@
       "NavigationOptions",
       "PendingWrite",
       "UpdateParams",
+      "WriteHookOptions",
       "configureNavigation",
       "createCrudHooks"
     ],
-    "typesHash": "90289899bf3e625b"
+    "typesHash": "53e2e9a74f7e177e"
   },
   "./client": {
     "runtime": [
@@ -147,7 +148,7 @@
       "isValidationError",
       "resolveRequestIdentity"
     ],
-    "typesHash": "6d63839afa3006d3"
+    "typesHash": "bf545ba49ea5236d"
   },
   "./encryption": {
     "runtime": [
@@ -237,6 +238,7 @@
     "types": [
       "CacheChange",
       "CacheUtils",
+      "CustomKey",
       "DEFAULT_QUERY_CONFIG",
       "KeyPartition",
       "KeyScope",
@@ -259,7 +261,7 @@
       "syncDetailToLists",
       "updateListCache"
     ],
-    "typesHash": "bd8c662966694fcd"
+    "typesHash": "0cd1e04bd813a110"
   },
   "./query": {
     "runtime": [
@@ -299,32 +301,39 @@
       "useSuspenseDetailQuery",
       "useSuspenseListQuery"
     ],
-    "typesHash": "2787a0f513d0e4b5"
+    "typesHash": "264107a14c136b8d"
   },
   "./mutation": {
     "runtime": [
       "configureToast",
       "getToastHandler",
       "holdErrorToasts",
+      "optimisticGroup",
       "showErrorToast",
       "useMutationWithTransition",
-      "useOptimisticMutation"
+      "useOptimisticMutation",
+      "useQuietMutation"
     ],
     "types": [
       "CreateOptimisticMutationConfig",
       "ErrorToastHold",
+      "InvalidateOnError",
       "MutationCallbacks",
       "MutationMessages",
+      "OptimisticUpdate",
+      "QuietMutationOptions",
       "TransitionMutationConfig",
       "TransitionMutationReturn",
       "configureToast",
       "getToastHandler",
       "holdErrorToasts",
+      "optimisticGroup",
       "showErrorToast",
       "useMutationWithTransition",
-      "useOptimisticMutation"
+      "useOptimisticMutation",
+      "useQuietMutation"
     ],
-    "typesHash": "dd493d48b325a0e9"
+    "typesHash": "8426c7910e454c24"
   },
   "./hooks": {
     "runtime": [
@@ -345,10 +354,11 @@
       "NavigationOptions",
       "PendingWrite",
       "UpdateParams",
+      "WriteHookOptions",
       "configureNavigation",
       "createCrudHooks"
     ],
-    "typesHash": "90289899bf3e625b"
+    "typesHash": "53e2e9a74f7e177e"
   },
   "./query-client": {
     "runtime": [
@@ -920,7 +930,7 @@
       "setGlobalTransport",
       "withBareCollectionPaths"
     ],
-    "typesHash": "dea76ad8f2dccb51"
+    "typesHash": "323029b64a48f0fa"
   },
   "./sdk/download": {
     "runtime": [
@@ -1030,6 +1040,7 @@
   "./sdk/hooks": {
     "runtime": [
       "toastCrudSuccess",
+      "useDownload",
       "useQuietRouteAction",
       "useResourceAction",
       "useRouteAction",
@@ -1041,17 +1052,19 @@
       "ListHookOptions",
       "RouteHooksLike",
       "RouteQueryOptions",
+      "SavedDownload",
       "UseQuietRouteActionOptions",
       "UseResourceActionOptions",
       "UseRouteActionOptions",
       "toastCrudSuccess",
+      "useDownload",
       "useQuietRouteAction",
       "useResourceAction",
       "useRouteAction",
       "useRouteList",
       "useRouteQuery"
     ],
-    "typesHash": "02f7f051f690867c"
+    "typesHash": "8bccc42bdae18a6a"
   },
   "./sdk/init": {
     "runtime": [

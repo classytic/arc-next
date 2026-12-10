@@ -21,7 +21,7 @@ import type { MessageResolver } from "./messages.js";
 export const DEFAULT_API_BASE_PATH = "/api/v1";
 
 export interface SdkConfig {
-  /** API origin, e.g. `https://api.example.com`. */
+  /** API origin, e.g. `https://api.example.com`; `"/"` for an app on the API's own origin (browser only). */
   baseUrl: string;
   /** Mount point of the arc API. Default {@link DEFAULT_API_BASE_PATH}. */
   basePath?: string;
@@ -96,7 +96,8 @@ export function withBareCollectionPaths(inner: typeof fetch): typeof fetch {
 export function resolveTransport(config: SdkConfig): ResolvedTransport {
   const raw = (config.fetch as typeof fetch | undefined) ?? ((input, init) => fetch(input, init));
   return {
-    baseUrl: config.baseUrl.replace(/\/+$/, ""),
+    // A same-origin root (`"/"`) stays `"/"`: trimmed to `""` it would read as "not configured".
+    baseUrl: config.baseUrl.replace(/\/+$/, "") || (config.baseUrl.startsWith("/") ? "/" : ""),
     basePath: config.basePath ?? DEFAULT_API_BASE_PATH,
     getToken: config.getToken,
     fetch: raw,

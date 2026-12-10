@@ -11,13 +11,13 @@ import {
   type SkipToken,
   useInfiniteQuery,
   useQuery,
+  useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { NextFetchOptions, RequestAuth } from "../client/client.js";
 
 import {
-  DEFAULT_QUERY_CONFIG,
   extractItem,
   extractItems,
   getItemId,
@@ -25,6 +25,7 @@ import {
   type PaginationData,
   QUERY_CONFIGS,
 } from "./cache.js";
+import { definedOptions, warnIfNoFreshness } from "./defaults.js";
 
 // ============================================================================
 // Types
@@ -45,6 +46,10 @@ export type AnyQueryFunction = QueryFunction<any, any, any> | SkipToken;
 export interface ListQueryOptions<TData = unknown> {
   public?: boolean;
   enabled?: boolean;
+  /**
+   * Freshness (also `gcTime`, `refetchOnWindowFocus`, polling): omitted, the resource's `defaults`
+   * value, else the QueryClient's default (`getQueryClient(overrides)`). Hooks add none of their own.
+   */
   staleTime?: number;
   gcTime?: number;
   refetchOnWindowFocus?: boolean;
@@ -95,6 +100,7 @@ export interface DetailQueryOptions<TData = unknown> {
   /** The tenant (`x-organization-id`). Omitted: the configured org. `null`: no org header. */
   organizationId?: string | null;
   enabled?: boolean;
+  /** Omitted: the resource's `defaults.staleTime`, else the QueryClient's default. */
   staleTime?: number;
   gcTime?: number;
   refetchOnWindowFocus?: boolean;
@@ -193,20 +199,6 @@ export interface DetailQueryResult<T> {
   refetch: () => Promise<unknown>;
 }
 
-/**
- * A `select` whose identity is stable across renders while it always calls the latest closure.
- * TanStack re-runs `select` whenever its reference changes, so an inline arrow at a call site
- * (`select: (r) => r.items`) would re-project on every render (TanStack render-optimizations).
- */
-function useStableSelect(
-  select: ((data: unknown) => unknown) | undefined,
-): ((data: unknown) => unknown) | undefined {
-  const ref = useRef(select);
-  ref.current = select;
-  const stable = useCallback((data: unknown) => (ref.current ? ref.current(data) : data), []);
-  return select ? stable : undefined;
-}
-
 // ============================================================================
 // List Query Hook
 // ============================================================================
@@ -244,13 +236,12 @@ export function useListQuery<T>({
   select,
   keepPrevious = true,
 }: CreateListQueryConfig): ListQueryResult<T> {
-  const stableSelect = useStableSelect(select);
+  warnIfNoFreshness(useQueryClient(), options.staleTime);
   const query = useQuery({
     ...queryOptions({ queryKey, queryFn }),
     enabled,
-    ...DEFAULT_QUERY_CONFIG,
-    ...options,
-    ...(stableSelect ? { select: stableSelect } : {}),
+    ...definedOptions(options),
+    ...(select ? { select } : {}),
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
   });
 
@@ -350,13 +341,12 @@ export function useDetailQuery<T>({
   select,
   placeholderData,
 }: CreateDetailQueryConfig<T>): DetailQueryResult<T> {
-  const stableSelect = useStableSelect(select);
+  warnIfNoFreshness(useQueryClient(), options.staleTime);
   const query = useQuery({
     ...queryOptions({ queryKey, queryFn }),
     enabled,
-    ...DEFAULT_QUERY_CONFIG,
-    ...options,
-    ...(stableSelect ? { select: stableSelect } : {}),
+    ...definedOptions(options),
+    ...(select ? { select } : {}),
     ...(placeholderData ? { placeholderData } : {}),
   });
 
@@ -398,12 +388,11 @@ export function useSuspenseListQuery<T>({
   options = {},
   select,
 }: Omit<CreateListQueryConfig, "enabled">): ListQueryResult<T> {
-  const stableSelect = useStableSelect(select);
+  warnIfNoFreshness(useQueryClient(), options.staleTime);
   const query = useSuspenseQuery({
     ...queryOptions({ queryKey, queryFn: queryFn as QueryFunction<unknown> }),
-    ...DEFAULT_QUERY_CONFIG,
-    ...options,
-    ...(stableSelect ? { select: stableSelect } : {}),
+    ...definedOptions(options),
+    ...(select ? { select } : {}),
   });
 
   const items = useMemo(() => extractItems<T>(query.data), [query.data]);
@@ -431,12 +420,11 @@ export function useSuspenseDetailQuery<T>({
   options = {},
   select,
 }: Omit<CreateDetailQueryConfig<T>, "enabled" | "placeholderData">): DetailQueryResult<T> {
-  const stableSelect = useStableSelect(select);
+  warnIfNoFreshness(useQueryClient(), options.staleTime);
   const query = useSuspenseQuery({
     ...queryOptions({ queryKey, queryFn: queryFn as QueryFunction<unknown> }),
-    ...DEFAULT_QUERY_CONFIG,
-    ...options,
-    ...(stableSelect ? { select: stableSelect } : {}),
+    ...definedOptions(options),
+    ...(select ? { select } : {}),
   });
 
   const item = extractItem<T>(query.data);
@@ -535,6 +523,7 @@ export function useInfiniteListQuery<T>({
   maxPages,
   keepPrevious = false,
 }: CreateInfiniteListQueryConfig): InfiniteListQueryResult<T> {
+  warnIfNoFreshness(useQueryClient(), options.staleTime);
   const query = useInfiniteQuery({
     ...infiniteQueryOptions({
       queryKey,
@@ -545,8 +534,7 @@ export function useInfiniteListQuery<T>({
     }),
     enabled,
     ...(maxPages != null ? { maxPages } : {}),
-    ...DEFAULT_QUERY_CONFIG,
-    ...options,
+    ...definedOptions(options),
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
   });
 
@@ -757,29 +745,19 @@ export function useApiQuery<TResponse = unknown, TData = TResponse>({
   select,
   options = {},
 }: UseApiQueryConfig<TResponse, TData>): UseApiQueryResult<TData> {
-  // Stable projection: stash `select` in a ref so an inline arrow at the call
-  // site (`select: (r) => r.field`) doesn't change projection identity on every
-  // render. TanStack treats a new `select` reference as cause to re-run the
-  // projection (structural sharing only saves on equal *output*, not equal
-  // *function*); the ref pattern keeps `select` always resolvable to the latest
-  // closure while the wrapper stays referentially stable.
-  const selectRef = useRef(select);
-  selectRef.current = select;
-  const projection = useCallback((response: TResponse): TData => {
-    const fn = selectRef.current;
-    if (fn) return fn(response);
-    return response as unknown as TData;
-  }, []);
-
   const preset = freshness ? QUERY_CONFIGS[freshness] : undefined;
 
-  const query = useQuery({
+  // `select` is passed as given: TanStack re-runs it when its identity changes and structurally
+  // shares the result, so an inline arrow is correct (it sees the latest props) and a `useCallback`
+  // one skips the re-run. A ref-held "stable" select would keep a stale projection after its
+  // closure changed until the data did.
+  warnIfNoFreshness(useQueryClient(), options.staleTime ?? preset?.staleTime);
+  const query = useQuery<TResponse, Error, TData>({
     ...queryOptions({ queryKey, queryFn }),
     enabled,
-    ...DEFAULT_QUERY_CONFIG,
     ...preset,
-    ...options,
-    select: projection,
+    ...definedOptions({ ...options }),
+    ...(select ? { select } : {}),
   });
 
   return {

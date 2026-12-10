@@ -51,7 +51,12 @@ const revoke = defineRouteAction<{ id: string; reason: string }, Item, { data: I
 });
 useRouteAction(hooks, api, revoke);          // invalidates hooks.KEYS.all unless invalidateQueries
 useRouteAction(hooks, api, revoke, { requestOptions: (input) => ({ idempotencyKey: input.key }) });
-useQuietRouteAction(api, revoke);            // no toast at all
+useQuietRouteAction(api, revoke);            // no toast at all; awaits its `invalidate`
+useRouteAction(hooks, api, grade, { awaitInvalidation: true, invalidateOnError: true }); // resolve on fresh data; refetch when refused
+useQuietRouteAction(api, markRead, {         // optimistic, rolled back and refetched on refusal
+  optimistic: { queryKeys: [hooks.KEYS.custom("feed")], update: (page, input) => markRow(page, input.id) },
+  invalidate: [hooks.KEYS.all],
+});
 await runRouteAction(api, revoke, input, { idempotencyKey });   // per-call options
 await api.dispatchAction({ id, action: "close", options: { idempotencyKey } });
 await api.invokeRoute<string>({ path: "/me", options: { responseType: "text" } }); // "text" | "blob" | "json"
@@ -63,10 +68,12 @@ await api.invokeRoute<string>({ path: "/me", options: { responseType: "text" } }
 
 ```ts
 useRouteQuery(hooks, ["summary", id], ({ signal }) => load(id, signal), { user: true, enabled: !!id });
-useRouteList(hooks, query, load, { user: true }, { enabled, placeholderData: (prev) => prev });
+useRouteList(hooks, query, load, { user: true }, { enabled });   // keeps the page while the next loads
+useRouteList(hooks, query, load, {}, { keepPrevious: false });   // show loading instead
+hooks.cache.setCustom(queryClient, ["detail", saved._id], saved); // seed a route read from a write's answer
 ```
 
-Key is `hooks.KEYS.custom(...)`; list key is `custom("list", query)`. Gate is `queryAuthEnabled` (`public`, `user`, `enabled`). Also `refetchInterval` (number or function of the query state), `staleTime`, `retry`.
+Key is `hooks.KEYS.custom(...)`; list key is `custom("list", query)`. `useRouteQuery(..., { keepPrevious: true })` for a paged route read. Gate is `queryAuthEnabled` (`public`, `user`, `enabled`). Also `refetchInterval` (number or function of the query state), `staleTime`, `retry`.
 
 ## Message keys
 
@@ -87,6 +94,8 @@ messages: (ctx) => {            // MessageContext: kind "crud" | "action"
 const result = await streamDownload({ path: "reports/summary/export", params: { format: "csv" }, signal });
 result.truncated;                 // header x-export-truncated === "1"; change with createDownloader(t, { truncatedHeader })
 await saveDownload(result, "summary.csv");   // browser; returns { truncated }
+const pdf = useDownload((id: string) => streamDownload({ path: `reports/${id}/pdf` }), "report.pdf");
+pdf.mutate(id);                   // quiet: pdf.isPending, pdf.error, pdf.data?.truncated (`/sdk/hooks`)
 ```
 
 Token goes in a header, never the URL. A path already starting with the mount point is not doubled. Failures throw `SdkRequestError` (`code` from the body or `http.<status>`, `network` with status 0, `arc.unauthorized` without a token). Read `result.stream` chunk by chunk or call `result.blob()` once.

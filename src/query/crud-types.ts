@@ -10,7 +10,13 @@ import type { SlugLookupMethods } from "../client/presets/slug.js";
 import type { SoftDeleteMethods } from "../client/presets/soft-delete.js";
 import type { TreeMethods } from "../client/presets/tree.js";
 import type { CacheUtils, QueryKeys } from "./cache.js";
-import type { MutationCallbacks, MutationMessages, TransitionMutationReturn } from "./mutation.js";
+import type {
+  InvalidateOnError,
+  MutationCallbacks,
+  MutationMessages,
+  OptimisticUpdate,
+  TransitionMutationReturn,
+} from "./mutation.js";
 import type {
   CursorPager,
   DetailQueryOptions,
@@ -120,6 +126,11 @@ export interface CrudHooksConfig<T, TCreate = Partial<T>, TUpdate = Partial<T>> 
    */
   idField?: string;
   defaults?: {
+    /**
+     * This resource's freshness (`gcTime`, `refetchOnWindowFocus` likewise). Unset: every read
+     * inherits the QueryClient's default (`getQueryClient(overrides)`); a per-call value wins over
+     * both. A preset spreads in: `defaults: { ...QUERY_CONFIGS.static }` for reference data.
+     */
     staleTime?: number;
     gcTime?: number;
     refetchOnWindowFocus?: boolean;
@@ -157,13 +168,21 @@ export interface CrudHooksConfig<T, TCreate = Partial<T>, TUpdate = Partial<T>> 
      */
     defaultPublic?: boolean;
     /**
-     * Extra query keys every create / update / delete of this resource makes stale, beyond the
-     * change rule's own set (lists, counts, aggregations, the record's detail). For reads a host
-     * keeps under the resource's key root with its own shape (a date-range view, a per-station
-     * count, a custom route), which the change rule cannot know about. Each key is a prefix:
-     * `[entityKey, "range"]` refreshes every range query; `[entityKey]` refreshes the whole root.
+     * Extra query keys every write of this resource makes stale, beyond the change rule's own set
+     * (lists, counts, aggregations, the record's detail): CRUD writes, bulk writes, restore,
+     * `useAction`, `useCustomMutation` and `useUpload` (so `useResourceAction` / `useRouteAction`
+     * too). For reads a host keeps under the resource's key root with its own shape (a date-range
+     * view, a custom route) or another resource a write here changes (`otherResource.keyRoot`).
+     * Each key is a prefix, applied once per write (a key a hook already invalidates is not added
+     * twice).
      */
     invalidates?: readonly QueryKey[];
+    /**
+     * Refetch the record (its detail, lists, counts, aggregations, `invalidates`) when an update or
+     * delete is REFUSED (a stale version, a conflict), so the screen shows the record as it now is.
+     * `true` for every error, or a predicate. A per-call `invalidateOnError` wins.
+     */
+    invalidateOnError?: InvalidateOnError<{ id: string }>;
     messages?: {
       createSuccess?: string;
       createError?: string;
@@ -216,6 +235,32 @@ export interface CallOptions<TData = unknown> {
   onSuccess?: (data: TData) => void;
   onError?: (error: Error) => void;
   onSettled?: (data: TData | undefined, error: Error | null) => void;
+  silent?: boolean;
+  /**
+   * Resolve (and reject) only after what this write made stale has refetched: lists, counts,
+   * aggregations, the record's detail and `defaults.invalidates` (for a burst of writes, once the
+   * last one settled). "Save, then show fresh" with no manual `invalidateQueries`.
+   */
+  awaitInvalidation?: boolean;
+  /** Refetch the record when this write is refused (overrides `defaults.invalidateOnError`). */
+  invalidateOnError?: boolean;
+}
+
+/**
+ * The settled-invalidation and optimistic options every action-style write hook takes:
+ * `useAction`, `useCustomMutation`, and `useResourceAction` / `useRouteAction` (`/sdk/hooks`).
+ */
+export interface WriteHookOptions<TVariables> {
+  /** `mutateAsync` resolves once the invalidated queries refetched. Default `false`. */
+  awaitInvalidation?: boolean;
+  /** Also invalidate when the write is refused (a stale version, a conflict). */
+  invalidateOnError?: InvalidateOnError<TVariables>;
+  /** Paint the change before the server answers; rolled back on error. */
+  optimistic?: OptimisticUpdate<TVariables>;
+  /**
+   * No toast, success or error: the screen shows its own feedback (the error still rejects
+   * `mutateAsync` and reaches `onError`). The same `silent` a CRUD call's options take.
+   */
   silent?: boolean;
 }
 
@@ -342,22 +387,21 @@ export interface CrudHooksReturn<T, TCreate, TUpdate> {
    * Server discriminates on `body.action`. Use for state transitions
    * (approve/cancel/dispatch) instead of bespoke routes.
    */
-  useAction: <
-    TResult = T,
-    TBody extends Record<string, unknown> = Record<string, unknown>,
-  >(options?: {
-    invalidateQueries?: QueryKey[];
-    /** Default action name. Can be overridden per-call via `mutate({ action })`. */
-    action?: string;
-    messages?: MutationMessages<TResult, { id: string; action?: string; data?: TBody }>;
-    onSuccess?: (data: TResult, variables: { id: string; action: string; data?: TBody }) => void;
-    onError?: (error: Error, variables: { id: string; action: string; data?: TBody }) => void;
-    onSettled?: (
-      data: TResult | undefined,
-      error: Error | null,
-      variables: { id: string; action: string; data?: TBody },
-    ) => void;
-  }) => TransitionMutationReturn<
+  useAction: <TResult = T, TBody extends Record<string, unknown> = Record<string, unknown>>(
+    options?: WriteHookOptions<{ id: string; action?: string; data?: TBody }> & {
+      invalidateQueries?: QueryKey[];
+      /** Default action name. Can be overridden per-call via `mutate({ action })`. */
+      action?: string;
+      messages?: MutationMessages<TResult, { id: string; action?: string; data?: TBody }>;
+      onSuccess?: (data: TResult, variables: { id: string; action: string; data?: TBody }) => void;
+      onError?: (error: Error, variables: { id: string; action: string; data?: TBody }) => void;
+      onSettled?: (
+        data: TResult | undefined,
+        error: Error | null,
+        variables: { id: string; action: string; data?: TBody },
+      ) => void;
+    },
+  ) => TransitionMutationReturn<
     TResult,
     {
       id: string;
@@ -437,14 +481,16 @@ export interface CrudHooksReturn<T, TCreate, TUpdate> {
     onError?: (error: Error) => void;
     onSettled?: (data: unknown | undefined, error: Error | null) => void;
   }) => TransitionMutationReturn<unknown, { data: FormData; id?: string; path?: string }>;
-  useCustomMutation: <TData = unknown, TVariables = unknown>(config: {
-    mutationFn: (variables: TVariables) => Promise<TData>;
-    invalidateQueries?: QueryKey[];
-    messages?: MutationMessages<TData, TVariables>;
-    onSuccess?: (data: TData, variables: TVariables) => void;
-    onError?: (error: Error, variables: TVariables) => void;
-    onSettled?: (data: TData | undefined, error: Error | null, variables: TVariables) => void;
-  }) => TransitionMutationReturn<TData, TVariables>;
+  useCustomMutation: <TData = unknown, TVariables = unknown>(
+    config: WriteHookOptions<TVariables> & {
+      mutationFn: (variables: TVariables) => Promise<TData>;
+      invalidateQueries?: QueryKey[];
+      messages?: MutationMessages<TData, TVariables>;
+      onSuccess?: (data: TData, variables: TVariables) => void;
+      onError?: (error: Error, variables: TVariables) => void;
+      onSettled?: (data: TData | undefined, error: Error | null, variables: TVariables) => void;
+    },
+  ) => TransitionMutationReturn<TData, TVariables>;
   /**
    * Subscribe to live CRUD broadcasts and auto-invalidate this resource's
    * cache. Drop in alongside `createCrudHooks` and every `useList` /

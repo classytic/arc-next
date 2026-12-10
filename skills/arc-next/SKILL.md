@@ -3,7 +3,7 @@ name: arc-next
 description: React + TanStack Query SDK for arc APIs. Typed CRUD hooks, optimistic updates, tenant-scoped cache, auth recovery, SSE/WS/uploads, server clients; plus Next.js portal bootstrap (runtime env, CSP proxy, auth proxy) and SDK core (route actions, message-key toasts, downloads). Use for any data access to an arc API from React or Next. Triggers arc-next, createCrudHooks, initSDK, createProxy.
 metadata:
   author: Classytic
-  minVersion: "0.22.0"
+  minVersion: "0.25.0"
 ---
 
 # @classytic/arc-next
@@ -21,7 +21,7 @@ Peers: React 19+, TanStack Query 5.102+. One entry module per subpath (no barrel
 | Count / exists without rows | `api.count()`, `useCount` |
 | State transition (`POST /:id/action`) | `useAction`, `api.dispatchAction`; typed: `defineCommitAction` (`/sdk/actions`) |
 | Custom route read or write | `queries.route`; typed: `defineRouteAction`, `useRouteAction`, `useRouteQuery`, `useRouteList` (`/sdk/hooks`) |
-| Autosave / ping with no toast | `useQuietRouteAction` (`/sdk/hooks`) |
+| No toast (autosave, read mark, staging) | `useQuietRouteAction` (`/sdk/hooks`), `useQuietMutation` (`/mutation`) |
 | Hand-written `useQuery` auth gate | `queryAuthEnabled` (`/auth-gate`) |
 | Outside hooks (handlers, actions) | `arc.get/post`, `arcFetch` (`/client`) |
 | Server Components / route handlers | `createRequestClient` (`/server`), `streamQueries` (`/prefetch`) |
@@ -36,7 +36,7 @@ Peers: React 19+, TanStack Query 5.102+. One entry module per subpath (no barrel
 | Same-origin auth reverse proxy | `createAuthProxy` (`/auth-proxy`) |
 | Installable app, update on request | `useServiceWorker` (`/service-worker`) |
 | Localized toasts (message keys) | `configureMessages`, `listMessageKeys` (`/sdk/messages`) |
-| Streamed file download | `createDownloader`, `streamDownload`, `saveDownload` (`/sdk/download`) |
+| Streamed file download | `createDownloader`, `streamDownload`, `saveDownload` (`/sdk/download`), `useDownload` (`/sdk/hooks`) |
 | Resource definition (path, key root, names) | `defineSdkResource`, `invalidateRoots` (`/sdk/resource`) |
 | SSR / test client with no globals | `createIsolatedClient` (`/sdk/transport`) |
 | Bilingual names, bounded page walks | `localizedName` (`/sdk/localized`), `fetchAllPages` (`/sdk/route`) |
@@ -78,6 +78,7 @@ const page = await createCrudApi<Order>("orders", { client }).getAll();
 
 - `getToken` is synchronous. Cache async tokens out-of-band; a Promise is dropped with a warning.
 - `configure*` and `initSDK` set module singletons. Browser only; on a server build a request-scoped client.
+- Freshness is the QueryClient's: `getQueryClient()`. Same-origin API: `baseUrl: "/"`.
 - Call `configureNavigation(useRouter)` before `createCrudHooks()`.
 - No envelope: responses are the raw payload; errors throw `ArcApiError` (`code`, `status`, `fieldErrors`).
 - No `search()`/`findBy()`: pass operators to `getAll({ params: { "title[contains]": q } })`.

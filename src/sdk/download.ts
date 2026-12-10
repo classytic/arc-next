@@ -9,6 +9,7 @@
  * Server-safe (no "use client"); `saveDownload` needs a browser document and says so.
  */
 
+import { joinBaseUrl } from "../client/base-url.js";
 import { SdkRequestError } from "./errors.js";
 import { type RawTransport, requireGlobalTransport } from "./transport.js";
 
@@ -68,7 +69,7 @@ export function downloadUrl(transport: RawTransport, request: DownloadRequest): 
   const path = request.path.startsWith(mount)
     ? request.path.slice(mount.length)
     : request.path.replace(/^\/+/, "");
-  return `${transport.baseUrl}${transport.basePath}/${path}${qs ? `?${qs}` : ""}`;
+  return joinBaseUrl(transport.baseUrl, `${transport.basePath}/${path}${qs ? `?${qs}` : ""}`);
 }
 
 export function createDownloader(

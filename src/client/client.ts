@@ -27,6 +27,7 @@ import {
   type ErrorContract,
   type ErrorDetail,
 } from "@classytic/repo-core/errors";
+import { isPathBase, joinBaseUrl } from "./base-url.js";
 import { deleteHeader, headerValue, mergeHeaders, setHeader } from "./headers.js";
 
 /**
@@ -425,6 +426,10 @@ export interface ClientEncryptionConfig {
 }
 
 export interface ClientConfig {
+  /**
+   * The API's address: absolute (`https://api.example.com`), or a path (`"/"`, `"/api"`) for an app
+   * served from the same origin as its API (browser only; a server needs the absolute address).
+   */
   baseUrl: string;
   /**
    * Route prefix every API is mounted under, when it is not `/api/v1`.
@@ -1285,10 +1290,18 @@ export function buildStreamUrl(
     qs.set("token", auth.token);
   }
 
-  const origin =
-    protocol === "ws" ? getBaseUrl().replace(/^http(s?):\/\//, "ws$1://") : getBaseUrl();
   const suffix = qs.toString();
-  return `${origin}${path}${suffix ? `?${suffix}` : ""}`;
+  const base = getBaseUrl();
+  // A same-origin base: an EventSource takes the relative URL; a WebSocket needs the page's
+  // own address, rewritten to ws(s).
+  const joined = isPathBase(base)
+    ? joinBaseUrl(base, path)
+    : `${protocol === "ws" ? base.replace(/^http(s?):\/\//, "ws$1://") : base}${path}`;
+  const url =
+    protocol === "ws" && isPathBase(base)
+      ? new URL(joined, globalThis.location?.href).href.replace(/^http(s?):\/\//, "ws$1://")
+      : joined;
+  return `${url}${suffix ? `?${suffix}` : ""}`;
 }
 
 // ============================================================================
@@ -2098,13 +2111,14 @@ async function executeAttempt<T = unknown>(
         `(e.g. a server env baseUrl / runWithSDKConfig) so SSR reads resolve.`;
       const clientHint =
         `Call configureClient({ baseUrl: '...' }) at app boot (Providers) BEFORE the ` +
-        `first request — e.g. in a useState() initializer, before the children render.`;
+        `first request — e.g. in a useState() initializer, before the children render. ` +
+        `An app served from the same origin as its API passes baseUrl: "/".`;
       throw new Error(
         `[arc-next] handleApiRequest(${method} ${endpoint}): baseUrl is empty. ` +
           (typeof window === "undefined" ? serverHint : clientHint),
       );
     }
-    const url = `${config.baseUrl}${endpoint}`;
+    const url = joinBaseUrl(config.baseUrl, endpoint);
     const response = await (config.fetch
       ? config.fetch(url, fetchOptions)
       : fetch(url, fetchOptions));

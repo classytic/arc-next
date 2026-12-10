@@ -15,6 +15,7 @@ import type { RequestAuth } from "../client/client.js";
 import { syncDetailToLists } from "./cache.js";
 import type { CrudContext } from "./crud-context.js";
 import type { AggregationQueryOptions } from "./crud-types.js";
+import { definedOptions, warnIfNoFreshness } from "./defaults.js";
 import type {
   AnyQueryFunction,
   CursorPager,
@@ -267,13 +268,17 @@ export function createCrudReads<T, TCreate, TUpdate>({
     } = {},
   ): UseQueryResult<number, Error> {
     const read = readContext(params, options);
+    const staleTime = options.staleTime ?? config.staleTime;
+    warnIfNoFreshness(useQueryClient(), staleTime);
     return useQuery({
       ...queries.count(read.params, read.ctx),
       // Same auth gate as every other read: a token-less bearer client must not fire a count
       // that can only 401.
       enabled: readEnabled(read.token, options),
-      staleTime: options.staleTime ?? config.staleTime,
-      gcTime: options.gcTime ?? config.gcTime,
+      ...definedOptions({
+        staleTime,
+        gcTime: options.gcTime ?? config.gcTime,
+      }),
     });
   }
 
@@ -403,14 +408,14 @@ export function createCrudReads<T, TCreate, TUpdate>({
     } = args;
 
     const read = readContext({}, { request, auth });
+    warnIfNoFreshness(useQueryClient(), staleTime);
     // Tenant-scoped key, so multi-tenant hosts never cross-cache rows across orgs.
     const o = queries.aggregation<TRow>(name, filter, read.ctx);
     return useQuery<AggResult<TRow>, Error, TData>({
       ...(o as Pick<typeof o, "queryKey"> & { queryFn: QueryFunction<AggResult<TRow>> }),
       enabled:
         !!name && !!api.aggregate && readEnabled(read.token, { public: isPublic, enabled, auth }),
-      staleTime,
-      gcTime,
+      ...definedOptions({ staleTime, gcTime }),
       refetchOnWindowFocus,
       ...(select ? { select } : {}),
       ...(refetchInterval !== undefined ? { refetchInterval } : {}),

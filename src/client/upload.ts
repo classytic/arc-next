@@ -59,6 +59,7 @@
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { getToastHandler, type MutationMessages } from "../query/mutation.js";
+import { joinBaseUrl } from "./base-url.js";
 import {
   _getAuthErrorHandler,
   _isAuthRecoverable,
@@ -622,6 +623,8 @@ function resolveUrl(url: string, client?: ArcClient): string {
   if (/^https?:\/\//i.test(url)) return url; // already absolute
   const base = client?.config?.baseUrl ?? getBaseUrl();
   if (!base) return url;
+  // Same-origin base (`"/"`, `"/api"`): the shared rule (no doubled slash).
+  if (base.startsWith("/") && !base.startsWith("//")) return joinBaseUrl(base, url);
   // Avoid double slashes when both base ends with / and url starts with /
   if (base.endsWith("/") && url.startsWith("/")) return base + url.slice(1);
   if (!base.endsWith("/") && !url.startsWith("/")) return `${base}/${url}`;

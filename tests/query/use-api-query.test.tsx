@@ -269,3 +269,21 @@ describe("useApiQuery", () => {
     expect(result.current.data).toBeNull();
   });
 });
+
+describe("useApiQuery select", () => {
+  it("an inline select sees the latest props (no stale projection after its closure changes)", async () => {
+    const client = createTestQueryClient();
+    const { result, rerender } = renderHook(
+      ({ factor }) =>
+        useApiQuery({
+          queryKey: ["select-closure"],
+          queryFn: async () => 2,
+          select: (n: number) => n * factor,
+        }),
+      { wrapper: createWrapper(client), initialProps: { factor: 10 } },
+    );
+    await waitFor(() => expect(result.current.data).toBe(20));
+    rerender({ factor: 100 });
+    expect(result.current.data).toBe(200);
+  });
+});

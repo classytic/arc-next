@@ -1253,3 +1253,20 @@ describe("tags and change invalidation", () => {
     });
   });
 });
+
+describe("cache.setCustom / getCustom", () => {
+  it("write exactly the entry useRouteQuery(hooks, [name, ...args]) reads, value or updater", () => {
+    const client = createTestQueryClient();
+    const keys = createQueryKeys("classes");
+    const cache = createCacheUtils<unknown>(keys);
+    cache.setCustom(client, ["detail", "c1"], { _id: "c1", seats: 3 });
+    expect(client.getQueryData(keys.custom("detail", "c1"))).toEqual({ _id: "c1", seats: 3 });
+    cache.setCustom<{ seats: number }>(client, ["detail", "c1"], (old) =>
+      old ? { ...old, seats: old.seats + 1 } : old,
+    );
+    expect(cache.getCustom<{ seats: number }>(client, ["detail", "c1"])?.seats).toBe(4);
+    // An updater returning undefined leaves a missing entry missing.
+    cache.setCustom(client, ["detail", "none"], () => undefined);
+    expect(cache.getCustom(client, ["detail", "none"])).toBeUndefined();
+  });
+});

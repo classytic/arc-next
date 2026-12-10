@@ -2,6 +2,92 @@
 
 ## Unreleased
 
+## 0.25.0 — 2026-12-10
+
+Peer `@classytic/repo-core` >=0.41.0.
+
+Freshness from the QueryClient, one write vocabulary on every write hook (await the refetch,
+refetch on refusal, optimistic with safe rollback), quiet mutations and downloads, custom-key cache
+writes, paged route lists, and same-origin `baseUrl`.
+
+### ⚠ Changed
+
+- **Read hooks inherit the QueryClient's freshness.** `createCrudHooks` reads (`useList`,
+  `useDetail`, `useInfiniteList`, `useSuspense*`, `useCount`, `useAggregation`, presets) and
+  `useListQuery` / `useDetailQuery` / `useInfiniteListQuery` / `useApiQuery` (`./query`) no longer
+  spread `DEFAULT_QUERY_CONFIG` (5 min stale, `retry: 0`) into every query: a read uses the call's
+  value, else the resource's `defaults`, else the QueryClient's `defaultOptions`. Under
+  `getQueryClient()` / `makeQueryClient()` nothing changes except that the client's `retry` now
+  applies to CRUD reads too (it was forced to `0`). Under a plain `new QueryClient()` reads now get
+  TanStack's defaults (stale at once, 3 retries, refetch on focus); development warns once per such
+  client. Tests: `tests/query/crud-freshness.test.tsx`.
+- **`useRouteList` keeps the previous page** while the next loads (`isPlaceholderData`), like
+  `useList`. `useRouteQuery` takes the same `keepPrevious` (default off). An explicit
+  `placeholderData` wins. Test: `tests/sdk/hooks.test.tsx`.
+- **`defaults.invalidates` applies to every write of the resource**: bulk writes, restore,
+  `useAction`, `useCustomMutation`, `useUpload` (and so `useResourceAction` / `useRouteAction`), not
+  only create / update / delete. A key a hook already invalidates, or one under such a key, is
+  invalidated once. Test: `tests/query/crud-invalidates.test.tsx`.
+- **Optimistic writes refetch after a refusal** (`invalidateOnError` defaults to `true` with
+  `optimistic` / `useOptimisticMutation`; `false` opts out), and **overlapping optimistic writes no
+  longer undo each other**: writes of one group (`optimisticGroup`, the roots they paint, or the
+  resource; `useOptimisticMutation`'s `mutationKey`) roll a refusal back only when no other write of
+  the group is in flight, otherwise its paint stays and the group refetches once when the last write
+  settles. `useOptimisticMutation` without a `mutationKey` now invalidates when its group settles,
+  not on its own success. Test: `tests/query/optimistic-writes.test.tsx`.
+
+### Added
+
+- `awaitInvalidation` on CRUD writes (`update(params, { awaitInvalidation: true })`, also `create`,
+  `remove`, `restore`) and on `useAction` / `useCustomMutation` / `useResourceAction` /
+  `useRouteAction`: the promise resolves after the lists, the record, routes and
+  `defaults.invalidates` refetched (for a burst of writes, once the last settled).
+- `invalidateOnError`: per call on CRUD writes, `defaults.invalidateOnError` per resource (a refused
+  update / delete refetches the record), and on every action hook (`true` or a predicate).
+- `optimistic: { queryKeys, update }` on `useAction`, `useCustomMutation`, `useResourceAction` (the
+  update sees the flat `{ id, ...input }`), `useRouteAction`, `useQuietRouteAction`. Types
+  `OptimisticUpdate`, `InvalidateOnError`, `WriteHookOptions`; `optimisticGroup` (`./mutation`).
+- `useQuietMutation(fn, { invalidate, awaitInvalidation, invalidateOnError, optimistic, scope,
+  mutationKey })` (`./mutation`): no toast, the error returned, invalidation awaited by default.
+  `useQuietRouteAction` is built on it (adds `requestOptions`).
+- `useDownload(load, fallbackName)` (`./sdk/hooks`): a streamed download saved by the browser as one
+  quiet mutation; resolves to `{ filename, truncated }`.
+- `cache.setCustom(qc, [name, ...args], data | updater)` / `cache.getCustom`: the entry
+  `useRouteQuery(hooks, [name, ...args])` reads (`KEYS.custom`). Type `CustomKey` (`./cache`).
+- Same-origin `baseUrl`: a path (`"/"`, `"/api"`) in `configureClient`, an `ArcClient` config or
+  `initSDK` resolves against the page in a browser, joined without a doubled slash, for requests,
+  SSE / WebSocket URLs, uploads and downloads. On a server a path throws, pointing to
+  `createServerClient({ baseUrl })`. An empty `baseUrl` still throws and now suggests `"/"`.
+  Additive. Tests: `tests/client/same-origin.test.ts`, `tests/client/same-origin.node.test.ts`.
+
+### Fixed
+
+- `select` on `useList` / `useDetail` / `useApiQuery` is passed to TanStack as given: the ref-held
+  "stable" wrapper kept a stale projection after the closure changed (a filter prop) until the data
+  changed. Inline selects re-run per render (TanStack structurally shares the result); memoize with
+  `useCallback` to skip it. Test: `tests/query/use-api-query.test.tsx`.
+- Unset per-call freshness values are omitted instead of passed as `undefined` (which erased the
+  client's default and read as `0`).
+- `useMutationWithTransition` no longer writes the auto idempotency key into the caller's variables
+  object (it sends a copy).
+
+### Migration
+
+| Before | After |
+|---|---|
+| `new QueryClient()` relying on the hooks' 5 minutes | `getQueryClient()` (`./query-client`), or `defaultOptions.queries.staleTime` |
+| `staleTime` set on every resource to beat the hooks' 5 min | set it once on the QueryClient; per resource only where it differs |
+| `useRouteList` that must show a loading state between pages | `useRouteList(hooks, q, load, defaults, { keepPrevious: false })` |
+| `useOptimisticMutation` that relied on no refetch after a refusal | `invalidateOnError: false` |
+| `await update(); await qc.invalidateQueries(...)` | `await update(params, { awaitInvalidation: true })` |
+| `.catch(() => qc.invalidateQueries(root))` after a refused write | `invalidateOnError: true` on the hook or the call |
+| raw `useMutation` for downloads / staging | `useDownload` / `useQuietMutation` |
+| `qc.setQueryData(KEYS.custom("detail", id), doc)` | `hooks.cache.setCustom(qc, ["detail", id], doc)` |
+| `baseUrl: window.location.origin` | `baseUrl: "/"` |
+
+- **`silent` on every write hook:** `WriteHookOptions.silent` (`useAction`, `useCustomMutation`, `useResourceAction`, `useRouteAction`) shows no toast, success or error; the error still rejects `mutateAsync` and reaches `onError`. The same word a CRUD call's options and a `silent` action descriptor use. Consumers: a screen that toasts its own errors passes `silent: true` instead of keeping a raw `useMutation`. Test: `tests/query/silent-write-hooks.test.tsx`.
+- **⚠ Write hooks return TanStack's mutation result:** `TransitionMutationReturn` is `UseMutationResult` (`variables`, `status`, `isIdle`, `failureCount`, `failureReason`, `submittedAt`, `isPaused`, `context`) with `isPending` also true while the write's invalidation runs in a transition; it was a subset. Additive for readers; a host that implemented the interface by hand (a test double) adds the fields or types it as `Partial`.
+
 ## 0.24.0 — 2026-12-09
 
 - `bearerFetchOptions` sets `credentials: "omit"`, overriding Better Auth's `"include"` default, so a bearer client reaches a cross-origin API that does not allow credentials. The SSE failure probe sends the stream's own credentials (`"omit"` unless `withCredentials` / cookie mode), not always `"include"`. Tests: `tests/auth/auth-token.test.ts`, `tests/realtime/sse.test.ts`.

@@ -5,9 +5,9 @@
 import type { PaginatedResult } from "@classytic/repo-core/pagination";
 import { type QueryKey, useQueryClient } from "@tanstack/react-query";
 import type { CrudContext } from "./crud-context.js";
-import type { ActionRequestOptions, BulkActions } from "./crud-types.js";
+import type { ActionRequestOptions, BulkActions, WriteHookOptions } from "./crud-types.js";
 import type { MutationMessages } from "./mutation.js";
-import { useMutationWithTransition } from "./mutation.js";
+import { type OptimisticUpdate, optimisticGroup, useMutationWithTransition } from "./mutation.js";
 export function createCrudPresets<T, TCreate, TUpdate>({
   api,
   entityKey,
@@ -19,6 +19,7 @@ export function createCrudPresets<T, TCreate, TUpdate>({
   resolveItemId,
   writePartition,
   instanceToast,
+  withResourceInvalidates,
 }: Pick<
   CrudContext<T, TCreate, TUpdate>,
   | "api"
@@ -31,7 +32,30 @@ export function createCrudPresets<T, TCreate, TUpdate>({
   | "resolveItemId"
   | "writePartition"
   | "instanceToast"
+  | "withResourceInvalidates"
 >) {
+  /** The settled-invalidation and optimistic options a write hook forwards (only the ones set). */
+  const writeOptions = <V>(
+    o: WriteHookOptions<V>,
+  ): Omit<WriteHookOptions<V>, "silent"> & {
+    mutationKey?: readonly unknown[];
+    showToast?: boolean;
+  } => ({
+    ...(o.silent ? { showToast: false } : {}),
+    ...(o.awaitInvalidation !== undefined ? { awaitInvalidation: o.awaitInvalidation } : {}),
+    ...(o.invalidateOnError !== undefined ? { invalidateOnError: o.invalidateOnError } : {}),
+    ...(o.optimistic
+      ? {
+          optimistic: o.optimistic,
+          // Overlapping optimistic writes of this resource coordinate as one group.
+          mutationKey: optimisticGroup(
+            o.optimistic.queryKeys as OptimisticUpdate<never>["queryKeys"],
+            entityKey,
+          ),
+        }
+      : {}),
+  });
+
   // ========== useUpload ==========
 
   function useUpload(options?: {
@@ -57,7 +81,7 @@ export function createCrudPresets<T, TCreate, TUpdate>({
           path,
         });
       },
-      invalidateQueries: options?.invalidateQueries ?? [KEYS.lists()],
+      invalidateQueries: withResourceInvalidates(options?.invalidateQueries ?? [KEYS.lists()]),
       onSuccess: (data) => options?.onSuccess?.(data),
       onError: (error) => options?.onError?.(error),
       onSettled: (data, error) => options?.onSettled?.(data, error),
@@ -71,17 +95,22 @@ export function createCrudPresets<T, TCreate, TUpdate>({
 
   // ========== useCustomMutation ==========
 
-  function useCustomMutation<TData = unknown, TVariables = unknown>(mutationConfig: {
-    mutationFn: (variables: TVariables) => Promise<TData>;
-    invalidateQueries?: QueryKey[];
-    messages?: MutationMessages<TData, TVariables>;
-    onSuccess?: (data: TData, variables: TVariables) => void;
-    onError?: (error: Error, variables: TVariables) => void;
-    onSettled?: (data: TData | undefined, error: Error | null, variables: TVariables) => void;
-  }) {
+  function useCustomMutation<TData = unknown, TVariables = unknown>(
+    mutationConfig: WriteHookOptions<TVariables> & {
+      mutationFn: (variables: TVariables) => Promise<TData>;
+      invalidateQueries?: QueryKey[];
+      messages?: MutationMessages<TData, TVariables>;
+      onSuccess?: (data: TData, variables: TVariables) => void;
+      onError?: (error: Error, variables: TVariables) => void;
+      onSettled?: (data: TData | undefined, error: Error | null, variables: TVariables) => void;
+    },
+  ) {
     return useMutationWithTransition<TData, TVariables>({
       mutationFn: mutationConfig.mutationFn,
-      invalidateQueries: mutationConfig.invalidateQueries ?? [KEYS.lists()],
+      invalidateQueries: withResourceInvalidates(
+        mutationConfig.invalidateQueries ?? [KEYS.lists()],
+      ),
+      ...writeOptions(mutationConfig),
       onSuccess: mutationConfig.onSuccess,
       onError: mutationConfig.onError,
       onSettled: mutationConfig.onSettled,
@@ -112,7 +141,11 @@ export function createCrudPresets<T, TCreate, TUpdate>({
           data: vars.data,
         });
       },
-      invalidateQueries: [KEYS.lists(), KEYS.counts(), KEYS.aggregations()],
+      invalidateQueries: withResourceInvalidates([
+        KEYS.lists(),
+        KEYS.counts(),
+        KEYS.aggregations(),
+      ]),
       // Seed detail caches from the returned documents BEFORE lists refetch —
       // a grid that navigates straight into a just-created row renders from
       // cache instead of fetching. Detail caches are NOT invalidated (the
@@ -160,7 +193,12 @@ export function createCrudPresets<T, TCreate, TUpdate>({
         });
       },
       // A filter can match any record, so every detail may be stale (the one place that is true).
-      invalidateQueries: [KEYS.lists(), KEYS.details(), KEYS.counts(), KEYS.aggregations()],
+      invalidateQueries: withResourceInvalidates([
+        KEYS.lists(),
+        KEYS.details(),
+        KEYS.counts(),
+        KEYS.aggregations(),
+      ]),
       // Partial-success awareness: when the server reports zero modified rows
       // (filter matched nothing, or values were already current), skip the
       // full lists/details/counts/aggregations refetch — nothing changed.
@@ -193,7 +231,11 @@ export function createCrudPresets<T, TCreate, TUpdate>({
           filter: vars.filter,
         });
       },
-      invalidateQueries: [KEYS.lists(), KEYS.counts(), KEYS.aggregations()],
+      invalidateQueries: withResourceInvalidates([
+        KEYS.lists(),
+        KEYS.counts(),
+        KEYS.aggregations(),
+      ]),
       // Same partial-success rule as bulkUpdate: zero deletions = no refetch.
       shouldInvalidate: (raw) => {
         const r = raw as { deletedCount?: number } | null;
@@ -232,22 +274,25 @@ export function createCrudPresets<T, TCreate, TUpdate>({
 
   // ========== useAction (unified action router, arc v2.8+) ==========
 
-  function useAction<
-    TResult = T,
-    TBody extends Record<string, unknown> = Record<string, unknown>,
-  >(options?: {
-    invalidateQueries?: QueryKey[];
-    action?: string;
-    messages?: MutationMessages<TResult, { id: string; action?: string; data?: TBody }>;
-    onSuccess?: (data: TResult, variables: { id: string; action: string; data?: TBody }) => void;
-    onError?: (error: Error, variables: { id: string; action: string; data?: TBody }) => void;
-    onSettled?: (
-      data: TResult | undefined,
-      error: Error | null,
-      variables: { id: string; action: string; data?: TBody },
-    ) => void;
-  }) {
-    const queryClient = useQueryClient();
+  function useAction<TResult = T, TBody extends Record<string, unknown> = Record<string, unknown>>(
+    options?: WriteHookOptions<{ id: string; action?: string; data?: TBody }> & {
+      invalidateQueries?: QueryKey[];
+      action?: string;
+      messages?: MutationMessages<TResult, { id: string; action?: string; data?: TBody }>;
+      onSuccess?: (data: TResult, variables: { id: string; action: string; data?: TBody }) => void;
+      onError?: (error: Error, variables: { id: string; action: string; data?: TBody }) => void;
+      onSettled?: (
+        data: TResult | undefined,
+        error: Error | null,
+        variables: { id: string; action: string; data?: TBody },
+      ) => void;
+    },
+  ) {
+    // State transitions can change filtered lists, counts and aggregates; plus the resource's
+    // `invalidates`, once.
+    const base = withResourceInvalidates(
+      options?.invalidateQueries ?? [KEYS.lists(), KEYS.counts(), KEYS.aggregations()],
+    );
 
     return useMutationWithTransition<
       TResult,
@@ -277,19 +322,12 @@ export function createCrudPresets<T, TCreate, TUpdate>({
           ...(vars.options ? { options: vars.options } : {}),
         });
       },
-      // State transitions can change filtered lists, counts and aggregates.
-      invalidateQueries: options?.invalidateQueries ?? [
-        KEYS.lists(),
-        KEYS.counts(),
-        KEYS.aggregations(),
-      ],
+      // Plus the acted-on record (every variant); other records are untouched.
+      invalidateQueries: (vars) => (vars.id ? [...base, KEYS.detail(vars.id)] : base),
+      ...writeOptions(options ?? {}),
       // Pass typed variables (with action resolved) through to user callbacks.
       onSuccess: (data, vars) => {
         const action = vars.action ?? options?.action ?? "";
-        // The acted-on record (every variant); other records are untouched.
-        if (vars.id) {
-          queryClient.invalidateQueries({ queryKey: KEYS.detail(vars.id) });
-        }
         options?.onSuccess?.(data, { id: vars.id, action, data: vars.data });
       },
       onError: (error, vars) => {

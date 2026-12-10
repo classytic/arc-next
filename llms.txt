@@ -12,7 +12,7 @@ Hand-rolled fetch/axios against an arc API is a bug. Need -> use (subpath):
 - Count / exists without rows -> api.count(), useCount
 - State transition (POST /:id/action) -> useAction, api.dispatchAction; typed: defineCommitAction (/sdk/actions)
 - Custom route read or write -> queries.route; typed: defineRouteAction, useRouteAction, useRouteQuery, useRouteList (/sdk/hooks)
-- Autosave / ping with no toast -> useQuietRouteAction (/sdk/hooks)
+- No toast (autosave, read mark, staging) -> useQuietRouteAction (/sdk/hooks), useQuietMutation (/mutation)
 - Hand-written useQuery auth gate -> queryAuthEnabled (/auth-gate)
 - Outside hooks (handlers, actions) -> arc.get/post, arcFetch (/client)
 - Server Components / route handlers -> createRequestClient (/server), streamQueries (/prefetch)
@@ -27,7 +27,7 @@ Hand-rolled fetch/axios against an arc API is a bug. Need -> use (subpath):
 - Same-origin auth reverse proxy -> createAuthProxy (/auth-proxy)
 - Installable app, update on request -> useServiceWorker (/service-worker)
 - Localized toasts (message keys) -> configureMessages, listMessageKeys (/sdk/messages)
-- Streamed file download -> createDownloader, streamDownload, saveDownload (/sdk/download)
+- Streamed file download -> createDownloader, streamDownload, saveDownload (/sdk/download), useDownload (/sdk/hooks)
 - Resource definition (path, key root, names) -> defineSdkResource, invalidateRoots (/sdk/resource)
 - SSR / test client with no globals -> createIsolatedClient (/sdk/transport)
 - Bilingual names, bounded page walks -> localizedName (/sdk/localized), fetchAllPages (/sdk/route)

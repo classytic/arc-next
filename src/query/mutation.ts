@@ -1,17 +1,18 @@
 "use client";
 
 import {
+  hashKey,
   type MutationFunction,
   type QueryClient,
   type QueryKey,
-  type UseMutateAsyncFunction,
-  type UseMutateFunction,
+  type UseMutationResult,
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
 import { useRef, useTransition } from "react";
 import type { ToastHandler } from "../client/client.js";
 import { _uuid, getQuotaDetails, isArcApiError, isAutoIdempotency } from "../client/client.js";
+import { uniqueKeys } from "./defaults.js";
 
 // ============================================================================
 // Types
@@ -41,16 +42,14 @@ export interface MutationCallbacks<TData, TVariables, TContext = unknown> {
   ) => void | Promise<void>;
 }
 
-export interface TransitionMutationReturn<TData, TVariables> {
-  mutate: UseMutateFunction<TData, Error, TVariables>;
-  mutateAsync: UseMutateAsyncFunction<TData, Error, TVariables>;
-  isPending: boolean;
-  isSuccess: boolean;
-  isError: boolean;
-  error: Error | null;
-  data: TData | undefined;
-  reset: () => void;
-}
+/**
+ * TanStack's mutation result (`variables`, `status`, `isIdle`, `failureCount`, …), with `isPending`
+ * also true while the write's invalidation runs in a transition.
+ */
+export type TransitionMutationReturn<TData, TVariables> = Omit<
+  UseMutationResult<TData, Error, TVariables, unknown>,
+  "isPending"
+> & { isPending: boolean };
 
 // ============================================================================
 // Toast Configuration
@@ -225,12 +224,207 @@ function showToast<TData, TVariables>(
 }
 
 // ============================================================================
+// Shared write behaviour: optimistic layers, bursts, settled invalidation
+// ============================================================================
+
+/**
+ * An optimistic change a write paints before the server answers. The same shape on every write
+ * hook (`useAction`, `useCustomMutation`, `useQuietMutation`, and the `/sdk/hooks` action hooks
+ * built on them). A refused write is rolled back when it is the only one of its group in flight;
+ * otherwise its paint stays until the group's last write settles and the caches refetch (rolling
+ * back would erase what a later write painted). A refusal refetches by default
+ * (`invalidateOnError`), since the snapshot may itself be stale.
+ */
+export interface OptimisticUpdate<TVariables> {
+  /**
+   * The caches to cancel, snapshot, update and restore on error (prefixes: every query under a key).
+   * A function receives the write's variables.
+   */
+  queryKeys: QueryKey[] | ((variables: TVariables) => QueryKey[]);
+  /** The next value of one cached entry (its concrete key given); return it unchanged to skip it. */
+  update: (oldData: unknown, variables: TVariables, queryKey: QueryKey) => unknown;
+}
+
+/**
+ * Refetch what a write would have made stale when the server REFUSES it too (a stale version, a
+ * conflict): the screen shows the record as it now is instead of the copy the user edited.
+ * `true` for every error, or a predicate. Default `true` for an optimistic write, else `false`.
+ */
+export type InvalidateOnError<TVariables> =
+  | boolean
+  | ((error: Error, variables: TVariables) => boolean);
+
+/** Where an optimistic write left the cache: what to restore on error. */
+type OptimisticSnapshot = Array<[QueryKey, unknown]>;
+
+/** What an optimistic write keeps between its callbacks. */
+interface OptimisticContext {
+  snapshot: OptimisticSnapshot | undefined;
+}
+
+/** Cancel, snapshot and update every cache under `keys` (cancel first: a landing fetch is not snapshotted). */
+async function applyOptimistic<TVariables>(
+  queryClient: QueryClient,
+  keys: QueryKey[],
+  variables: TVariables,
+  update?: (oldData: unknown, variables: TVariables, queryKey: QueryKey) => unknown,
+): Promise<OptimisticSnapshot> {
+  await Promise.all(keys.map((key) => queryClient.cancelQueries({ queryKey: key, exact: false })));
+  const snapshot: OptimisticSnapshot = keys.flatMap((key) =>
+    queryClient.getQueriesData({ queryKey: key }),
+  );
+  if (update) {
+    for (const key of keys) {
+      for (const [qKey, qData] of queryClient.getQueriesData({ queryKey: key })) {
+        const next = update(qData, variables, qKey);
+        if (next !== qData) queryClient.setQueryData(qKey, next);
+      }
+    }
+  }
+  return snapshot;
+}
+
+function rollbackOptimistic(queryClient: QueryClient, snapshot: OptimisticSnapshot | undefined) {
+  for (const [qKey, qData] of snapshot ?? []) queryClient.setQueryData(qKey, qData);
+}
+
+function wantsErrorInvalidation<TVariables>(
+  rule: InvalidateOnError<TVariables> | undefined,
+  error: Error,
+  variables: TVariables,
+): boolean {
+  return typeof rule === "function" ? rule(error, variables) : rule === true;
+}
+
+/** Invalidate every key; the promise settles when the active queries under them have refetched. */
+function invalidateKeys(queryClient: QueryClient, keys: readonly QueryKey[]): Promise<void> {
+  return Promise.all(
+    uniqueKeys(keys).map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+  ).then(() => undefined);
+}
+
+const resolveKeys = <TVariables>(
+  keys: QueryKey[] | ((variables: TVariables) => QueryKey[]) | undefined,
+  variables: TVariables,
+): QueryKey[] => (typeof keys === "function" ? keys(variables) : (keys ?? []));
+
+/**
+ * The mutation key optimistic writes of one group share when the hook names none: the roots of
+ * the caches they paint (`["arc-optimistic", ...roots]`), so two verbs painting the same resource
+ * (mark one read, mark all read) coordinate. Keys that are a function of the variables give no
+ * root: `fallbackRoot` (the resource) when the hook knows one, else the one global group.
+ */
+export function optimisticGroup(
+  queryKeys: OptimisticUpdate<never>["queryKeys"],
+  fallbackRoot?: string,
+): readonly unknown[] {
+  const roots =
+    typeof queryKeys === "function"
+      ? fallbackRoot !== undefined
+        ? [fallbackRoot]
+        : []
+      : [...new Set(queryKeys.map((key) => String(key[0])))].sort();
+  return ["arc-optimistic", ...roots];
+}
+
+/**
+ * Writes of one group (one mutation key) in flight together: what their settle must refetch, and
+ * the promise an awaiting write resolves on. The last write standing (`isMutating === 1`) runs the
+ * refetch once, with every optimistic layer applied, so no refetch lands under a later paint.
+ */
+interface Burst {
+  keys: QueryKey[];
+  /** Caches a refused write left painted (its rollback skipped): always refetched at the end. */
+  painted: QueryKey[];
+  /** A write succeeded, asked to refetch on refusal, or skipped its rollback. */
+  stale: boolean;
+  /**
+   * Writes already settled that await the burst's end: TanStack still counts them as pending (they
+   * sit in their own onSettled), so they are subtracted from `isMutating`.
+   */
+  waiting: number;
+  promise: Promise<void>;
+  resolve: (done: Promise<void>) => void;
+}
+
+const burstsByClient = new WeakMap<QueryClient, Map<string, Burst>>();
+
+function burstOf(queryClient: QueryClient, mutationKey: readonly unknown[]): Burst {
+  let bursts = burstsByClient.get(queryClient);
+  if (!bursts) {
+    bursts = new Map();
+    burstsByClient.set(queryClient, bursts);
+  }
+  const id = hashKey(mutationKey as unknown[]);
+  let burst = bursts.get(id);
+  if (!burst) {
+    let resolve!: (done: Promise<void>) => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    burst = { keys: [], painted: [], stale: false, waiting: 0, promise, resolve };
+    bursts.set(id, burst);
+  }
+  return burst;
+}
+
+/** No other write of the group is in flight (the caller counts itself; settled waiters do not). */
+const isLastStanding = (queryClient: QueryClient, mutationKey: readonly unknown[]) =>
+  queryClient.isMutating({ mutationKey: mutationKey as unknown[] }) <=
+  1 + burstOf(queryClient, mutationKey).waiting;
+
+/**
+ * From a write's onSettled: when it is the last of its group, end the burst and refetch what it
+ * collected (`refresh` overrides the collected keys). Returns the burst's promise.
+ */
+function settleBurst(
+  queryClient: QueryClient,
+  mutationKey: readonly unknown[],
+  willAwait: boolean,
+  refresh?: () => unknown,
+): Promise<void> {
+  const burst = burstOf(queryClient, mutationKey);
+  if (!isLastStanding(queryClient, mutationKey)) {
+    if (willAwait) burst.waiting += 1;
+  } else {
+    burstsByClient.get(queryClient)?.delete(hashKey(mutationKey as unknown[]));
+    const done = burst.stale
+      ? refresh
+        ? Promise.all([refresh(), invalidateKeys(queryClient, burst.painted)]).then(() => undefined)
+        : invalidateKeys(queryClient, [...burst.keys, ...burst.painted])
+      : Promise.resolve();
+    burst.resolve(done);
+  }
+  return burst.promise;
+}
+
+/**
+ * Roll a refused optimistic write back only when no other write of its group is in flight; else
+ * leave the paint (a later write painted over it) and mark the burst stale so its end refetches.
+ */
+function refuseOptimistic(
+  queryClient: QueryClient,
+  mutationKey: readonly unknown[],
+  context: OptimisticContext | undefined,
+  paintedKeys: QueryKey[],
+): void {
+  if (isLastStanding(queryClient, mutationKey)) {
+    rollbackOptimistic(queryClient, context?.snapshot);
+    return;
+  }
+  const burst = burstOf(queryClient, mutationKey);
+  burst.stale = true;
+  burst.painted.push(...paintedKeys);
+}
+
+// ============================================================================
 // Mutation with React 19 Transitions
 // ============================================================================
 
 export interface TransitionMutationConfig<TData, TVariables> {
   mutationFn: (variables: TVariables) => Promise<TData>;
-  invalidateQueries?: QueryKey[];
+  /** What a success makes stale (prefixes). A function receives the write's variables. */
+  invalidateQueries?: QueryKey[] | ((variables: TVariables) => QueryKey[]);
   /**
    * Result-aware invalidation gate. When provided, `invalidateQueries` only
    * fire if this returns true for the mutation result — lets bulk operations
@@ -238,6 +432,24 @@ export interface TransitionMutationConfig<TData, TVariables> {
    * (`modifiedCount: 0`, `deletedCount: 0`).
    */
   shouldInvalidate?: (data: TData) => boolean;
+  /**
+   * `mutateAsync` resolves (and `isPending` stays `true`) only once the invalidated queries have
+   * refetched, so "save, then show fresh" needs no manual `invalidateQueries`. Default `false`:
+   * the write resolves with the server's answer and the refetch runs behind it.
+   */
+  awaitInvalidation?: boolean;
+  /**
+   * Also invalidate when the write is refused (see {@link InvalidateOnError}). Default `true`
+   * with `optimistic`, else `false`; `false` opts out.
+   */
+  invalidateOnError?: InvalidateOnError<TVariables>;
+  /** Paint the change before the server answers (see {@link OptimisticUpdate}). */
+  optimistic?: OptimisticUpdate<TVariables>;
+  /**
+   * The group overlapping optimistic writes coordinate in (rollback and refetch by the last one
+   * standing). Default: {@link optimisticGroup} of `optimistic.queryKeys`.
+   */
+  mutationKey?: readonly unknown[];
   onSuccess?: (data: TData, variables: TVariables) => void;
   onError?: (error: Error, variables: TVariables) => void;
   onSettled?: (data: TData | undefined, error: Error | null, variables: TVariables) => void;
@@ -259,10 +471,18 @@ export function useMutationWithTransition<TData, TVariables>(
     onError,
     onSettled,
     messages,
+    awaitInvalidation = false,
+    optimistic,
     useTransition: withTransition = true,
     showToast: toast = true,
     toastHandler: instanceToast,
   } = config;
+  const invalidateOnError = config.invalidateOnError ?? (optimistic ? true : undefined);
+  // Optimistic writes run as a group (see `Burst`); plain ones invalidate on their own settle.
+  const groupKey = optimistic
+    ? (config.mutationKey ??
+      optimisticGroup(optimistic.queryKeys as OptimisticUpdate<never>["queryKeys"]))
+    : config.mutationKey;
 
   const queryClient = useQueryClient();
   const [isTransitioning, startTransition] = useTransition();
@@ -271,66 +491,222 @@ export function useMutationWithTransition<TData, TVariables>(
   // Generated once in onMutate, reused if mutationFn is retried.
   const idempotencyKeyRef = useRef<string | null>(null);
 
-  const mutation = useMutation({
+  /** Invalidate: awaited (the returned promise) or in a transition behind the write. */
+  const invalidate = (keys: QueryKey[]): Promise<void> | undefined => {
+    if (keys.length === 0) return undefined;
+    if (awaitInvalidation) return invalidateKeys(queryClient, keys);
+    if (withTransition) startTransition(() => void invalidateKeys(queryClient, keys));
+    else void invalidateKeys(queryClient, keys);
+    return undefined;
+  };
+  const optimisticKeys = (variables: TVariables) => resolveKeys(optimistic?.queryKeys, variables);
+
+  const mutation = useMutation<TData, Error, TVariables, OptimisticContext>({
+    ...(groupKey ? { mutationKey: groupKey as unknown[] } : {}),
     mutationFn: (variables: TVariables) => {
-      // If autoIdempotency is on and we have a key from onMutate, inject it
-      if (idempotencyKeyRef.current && typeof variables === "object" && variables !== null) {
+      // autoIdempotency: the key minted in onMutate goes into a COPY of the request options (the
+      // caller's variables are never written to), so a TanStack retry resends the same key.
+      const key = idempotencyKeyRef.current;
+      if (key && typeof variables === "object" && variables !== null) {
         const vars = variables as Record<string, unknown>;
         if (vars.options && typeof vars.options === "object") {
-          (vars.options as Record<string, unknown>).idempotencyKey ??= idempotencyKeyRef.current;
+          const options = vars.options as Record<string, unknown>;
+          return mutationFn({
+            ...vars,
+            options: { ...options, idempotencyKey: options.idempotencyKey ?? key },
+          } as TVariables);
         }
       }
       return mutationFn(variables);
     },
 
-    onMutate: () => {
+    onMutate: async (variables) => {
       // Generate one key per mutate() call — retries reuse this same key
       idempotencyKeyRef.current = isAutoIdempotency() ? _uuid() : null;
+      if (!optimistic || !groupKey) return { snapshot: undefined };
+      burstOf(queryClient, groupKey);
+      return {
+        snapshot: await applyOptimistic(
+          queryClient,
+          optimisticKeys(variables),
+          variables,
+          optimistic.update,
+        ),
+      };
     },
 
-    onSuccess: (data, variables) => {
-      const invalidate = () => {
-        invalidateQueries.forEach((key) => {
-          queryClient.invalidateQueries({ queryKey: key });
-        });
-      };
-
-      const wantsInvalidation =
-        invalidateQueries.length > 0 && (config.shouldInvalidate?.(data) ?? true);
-      if (wantsInvalidation) {
-        if (withTransition) {
-          startTransition(invalidate);
-        } else {
-          invalidate();
+    onSuccess: async (data, variables) => {
+      const wantsInvalidation = config.shouldInvalidate?.(data) ?? true;
+      let settled: Promise<void> | undefined;
+      if (optimistic && groupKey) {
+        if (wantsInvalidation) {
+          const burst = burstOf(queryClient, groupKey);
+          burst.stale = true;
+          burst.keys.push(...resolveKeys(invalidateQueries, variables));
         }
+      } else if (wantsInvalidation) {
+        settled = invalidate(resolveKeys(invalidateQueries, variables));
       }
 
       const doToast = toast && (config.shouldToast?.() ?? true);
       if (doToast) showToast("success", messages, data, variables, undefined, instanceToast);
       onSuccess?.(data, variables);
+      await settled;
     },
 
-    onError: (error, variables) => {
+    onError: async (error, variables, context) => {
+      const refetch = wantsErrorInvalidation(invalidateOnError, error, variables);
+      let settled: Promise<void> | undefined;
+      if (optimistic && groupKey) {
+        refuseOptimistic(queryClient, groupKey, context, optimisticKeys(variables));
+        if (refetch) {
+          const burst = burstOf(queryClient, groupKey);
+          burst.stale = true;
+          burst.keys.push(
+            ...resolveKeys(invalidateQueries, variables),
+            ...optimisticKeys(variables),
+          );
+        }
+      } else if (refetch) {
+        settled = invalidate(resolveKeys(invalidateQueries, variables));
+      }
       const doToast = toast && (config.shouldToast?.() ?? true);
-      if (doToast) showToast("error", messages, null, variables, error as Error, instanceToast);
-      onError?.(error as Error, variables);
+      if (doToast) showToast("error", messages, null, variables, error, instanceToast);
+      onError?.(error, variables);
+      await settled;
     },
 
-    onSettled: (data, error, variables) => {
-      onSettled?.(data, error as Error | null, variables);
+    onSettled: async (data, error, variables) => {
+      onSettled?.(data, error, variables);
+      if (optimistic && groupKey) {
+        const done = settleBurst(queryClient, groupKey, awaitInvalidation);
+        if (awaitInvalidation) await done;
+      }
     },
   });
 
-  return {
-    mutate: mutation.mutate,
-    mutateAsync: mutation.mutateAsync,
+  const result: TransitionMutationReturn<TData, TVariables> = {
+    ...mutation,
     isPending: mutation.isPending || isTransitioning,
-    isSuccess: mutation.isSuccess,
-    isError: mutation.isError,
-    error: mutation.error as Error | null,
-    data: mutation.data,
-    reset: mutation.reset,
   };
+  return result;
+}
+
+// ============================================================================
+// Quiet mutation: no toast, errors returned
+// ============================================================================
+
+export interface QuietMutationOptions<TData, TVariables> {
+  /** What a success makes stale (prefixes). A function receives the write's variables. Default: none. */
+  invalidate?: QueryKey[] | ((variables: TVariables) => QueryKey[]);
+  /**
+   * `mutateAsync` resolves after the invalidated queries refetched. Default `true` for a quiet
+   * mutation: the caller drives its own UI from the promise, so it resolves on fresh data.
+   */
+  awaitInvalidation?: boolean;
+  /**
+   * Also invalidate when the write is refused (see {@link InvalidateOnError}). Default `true` with
+   * `optimistic`, else `false`; `false` opts out.
+   */
+  invalidateOnError?: InvalidateOnError<TVariables>;
+  /** Paint the change before the server answers (see {@link OptimisticUpdate}). */
+  optimistic?: OptimisticUpdate<TVariables>;
+  /**
+   * TanStack mutation scope: mutations sharing an `id` run one after another, in call order (two
+   * saves of one draft never race).
+   */
+  scope?: { id: string };
+  /**
+   * The mutation key. With `optimistic` it is also the group overlapping writes coordinate in;
+   * default {@link optimisticGroup} of `optimistic.queryKeys`.
+   */
+  mutationKey?: readonly unknown[];
+  onSuccess?: (data: TData, variables: TVariables) => void;
+  onError?: (error: Error, variables: TVariables) => void;
+  onSettled?: (data: TData | undefined, error: Error | null, variables: TVariables) => void;
+}
+
+/**
+ * A mutation with NO toast, success or error: the screen owns its copy (a download, a staging
+ * upload, autosave, a read mark). The error is returned (`error`, the rejected `mutateAsync`),
+ * never shown. Optional invalidation (awaited by default), optimistic update with rollback, and
+ * refetch on refusal, like every arc-next write. The result is TanStack's `useMutation` result.
+ *
+ * @example
+ * const stage = useQuietMutation((input: { file: File }) => api.stage(input.file));
+ * const markRead = useQuietMutation((id: string) => runRouteAction(api, markReadAction, { id }), {
+ *   optimistic: { queryKeys: [KEYS.custom("feed")], update: (page, id) => markRow(page, id) },
+ *   invalidate: [KEYS.all],
+ * });
+ */
+export function useQuietMutation<TData, TVariables = void>(
+  mutationFn: (variables: TVariables) => Promise<TData>,
+  options: QuietMutationOptions<TData, TVariables> = {},
+): UseMutationResult<TData, Error, TVariables, unknown> {
+  const queryClient = useQueryClient();
+  const { invalidate, awaitInvalidation = true, optimistic } = options;
+  const invalidateOnError = options.invalidateOnError ?? (optimistic ? true : undefined);
+  const groupKey = optimistic
+    ? (options.mutationKey ??
+      optimisticGroup(optimistic.queryKeys as OptimisticUpdate<never>["queryKeys"]))
+    : options.mutationKey;
+  const refresh = (variables: TVariables): Promise<void> | undefined => {
+    const keys = resolveKeys(invalidate, variables);
+    if (keys.length === 0) return undefined;
+    const settled = invalidateKeys(queryClient, keys);
+    return awaitInvalidation ? settled : undefined;
+  };
+  const optimisticKeys = (variables: TVariables) => resolveKeys(optimistic?.queryKeys, variables);
+
+  return useMutation<TData, Error, TVariables, OptimisticContext>({
+    mutationFn: (variables) => mutationFn(variables),
+    ...(groupKey ? { mutationKey: groupKey as unknown[] } : {}),
+    ...(options.scope ? { scope: options.scope } : {}),
+    onMutate: async (variables) => {
+      if (!optimistic || !groupKey) return { snapshot: undefined };
+      burstOf(queryClient, groupKey);
+      return {
+        snapshot: await applyOptimistic(
+          queryClient,
+          optimisticKeys(variables),
+          variables,
+          optimistic.update,
+        ),
+      };
+    },
+    onSuccess: async (data, variables) => {
+      if (optimistic && groupKey) {
+        const burst = burstOf(queryClient, groupKey);
+        const keys = resolveKeys(invalidate, variables);
+        if (keys.length > 0) burst.stale = true;
+        burst.keys.push(...keys);
+      } else {
+        await refresh(variables);
+      }
+      options.onSuccess?.(data, variables);
+    },
+    onError: async (error, variables, context) => {
+      const refetch = wantsErrorInvalidation(invalidateOnError, error, variables);
+      if (optimistic && groupKey) {
+        refuseOptimistic(queryClient, groupKey, context, optimisticKeys(variables));
+        if (refetch) {
+          const burst = burstOf(queryClient, groupKey);
+          burst.stale = true;
+          burst.keys.push(...resolveKeys(invalidate, variables), ...optimisticKeys(variables));
+        }
+      } else if (refetch) {
+        await refresh(variables);
+      }
+      options.onError?.(error, variables);
+    },
+    onSettled: async (data, error, variables) => {
+      if (optimistic && groupKey) {
+        const done = settleBurst(queryClient, groupKey, awaitInvalidation);
+        if (awaitInvalidation) await done;
+      }
+      options.onSettled?.(data, error, variables);
+    },
+  });
 }
 
 // ============================================================================
@@ -356,21 +732,29 @@ export interface CreateOptimisticMutationConfig<TData, TVariables> {
    */
   optimisticUpdate?: (oldData: unknown, variables: TVariables, queryKey: QueryKey) => unknown;
   /**
-   * Shared identity for this resource's write mutations. When set, settled
-   * invalidation only fires from the LAST pending mutation carrying the same
-   * key (`isMutating === 1`) — rapid sequential writes produce one refetch
-   * at the end instead of N racing refetches, and a refetch triggered by
-   * write #1 can never clobber write #2's optimistic state.
+   * The group overlapping writes coordinate in. Settled invalidation fires only from the LAST
+   * pending mutation of the group (`isMutating === 1`): rapid writes produce one refetch at the end
+   * instead of N racing ones, a refetch for write #1 never clobbers write #2's optimistic state,
+   * and a refused write is rolled back only when no other write of the group is in flight.
+   * Default: {@link optimisticGroup} of `queryKeys`.
    */
   mutationKey?: readonly unknown[];
   /** Mutation `meta` (arc's CRUD writes carry `{ arc: { entity, op } }` for `useMutationState`). */
   meta?: Record<string, unknown>;
   /**
-   * What to invalidate once the write settles. Default: every key in `queryKeys` (the snapshot
+   * What to invalidate once the group settles. Default: every key in `queryKeys` (the snapshot
    * set). A CRUD write passes the change rule (`invalidateForChange`) so an update refreshes its
-   * own record, not every record of the resource.
+   * own record, not every record of the resource. Return its promise to let `awaitInvalidation`
+   * wait for it.
    */
-  invalidate?: (variables: TVariables) => void;
+  invalidate?: (variables: TVariables) => unknown;
+  /** `mutateAsync` resolves once the invalidated queries refetched (see `useMutationWithTransition`). */
+  awaitInvalidation?: boolean;
+  /**
+   * Refetch when the write is refused. Default `true` (the snapshot it rolled back to may itself
+   * be stale); `false` opts out.
+   */
+  invalidateOnError?: InvalidateOnError<TVariables>;
   /**
    * Post-success cache reconciliation, run BEFORE any invalidation while the
    * optimistic state is still in place. Use to swap temp IDs for server
@@ -394,9 +778,10 @@ export function useOptimisticMutation<TData, TVariables>(
     queryClient,
     queryKeys,
     optimisticUpdate,
-    mutationKey,
     meta,
     invalidate,
+    awaitInvalidation = false,
+    invalidateOnError = true,
     reconcile,
     onSuccess,
     onError,
@@ -404,86 +789,64 @@ export function useOptimisticMutation<TData, TVariables>(
     messages,
     toastHandler: instanceToast,
   } = config;
+  const groupKey =
+    config.mutationKey ?? optimisticGroup(queryKeys as OptimisticUpdate<never>["queryKeys"]);
 
-  const keysFor = (variables: TVariables) =>
-    typeof queryKeys === "function" ? queryKeys(variables) : queryKeys;
+  const keysFor = (variables: TVariables) => resolveKeys(queryKeys, variables);
+  /** The group's settled refetch: the caller's `invalidate`, or the collected snapshot keys. */
+  const refresh = invalidate
+    ? (variables: TVariables) => () => invalidate(variables)
+    : () => undefined;
 
-  const invalidateAll = (variables: TVariables) => {
-    if (invalidate) {
-      invalidate(variables);
-      return;
-    }
-    keysFor(variables).forEach((key) => {
-      queryClient.invalidateQueries({ queryKey: key });
-    });
-  };
-
-  return useMutation({
+  return useMutation<TData, Error, TVariables, OptimisticContext>({
     mutationFn,
-    ...(mutationKey ? { mutationKey: mutationKey as unknown[] } : {}),
+    mutationKey: groupKey as unknown[],
     ...(meta ? { meta } : {}),
 
+    // Cancel BEFORE snapshotting so an in-flight response can't land between the snapshot and the
+    // optimistic write (it would then be captured as "previous" and re-applied on rollback).
     onMutate: async (variables) => {
-      const keys = keysFor(variables);
-      // Cancel BEFORE snapshotting so an in-flight response can't land
-      // between the snapshot and the optimistic write (it would then be
-      // captured as "previous" and re-applied on rollback).
-      await Promise.all(
-        keys.map((key) => queryClient.cancelQueries({ queryKey: key, exact: false })),
-      );
-
-      const previous = keys.map((key) => ({
-        key,
-        data: queryClient.getQueriesData({ queryKey: key }),
-      }));
-
-      if (optimisticUpdate) {
-        keys.forEach((key) => {
-          queryClient.getQueriesData({ queryKey: key }).forEach(([qKey, qData]) => {
-            const next = optimisticUpdate(qData, variables, qKey);
-            if (next !== qData) queryClient.setQueryData(qKey, next);
-          });
-        });
-      }
-
-      return { previous };
+      burstOf(queryClient, groupKey);
+      return {
+        snapshot: await applyOptimistic(
+          queryClient,
+          keysFor(variables),
+          variables,
+          optimisticUpdate,
+        ),
+      };
     },
 
-    onSuccess: (data, variables) => {
+    onSuccess: async (data, variables) => {
       const doToast = config.shouldToast?.() ?? true;
       if (doToast && messages?.success)
         showToast("success", messages, data, variables, undefined, instanceToast);
       reconcile?.(data, variables);
-      // Without a mutationKey, invalidate on success. With one, invalidation moves to
-      // onSettled behind the last-standing guard.
-      if (!mutationKey) invalidateAll(variables);
+      const burst = burstOf(queryClient, groupKey);
+      burst.stale = true;
+      burst.keys.push(...keysFor(variables));
       onSuccess?.(data, variables);
     },
 
-    onError: (error, variables, context) => {
-      const ctx = context as {
-        previous?: Array<{ key: QueryKey; data: Array<[QueryKey, unknown]> }>;
-      };
-      ctx?.previous?.forEach(({ data }) => {
-        data.forEach(([qKey, qData]) => {
-          queryClient.setQueryData(qKey, qData);
-        });
-      });
-
+    onError: async (error, variables, context) => {
+      refuseOptimistic(queryClient, groupKey, context, keysFor(variables));
+      if (wantsErrorInvalidation(invalidateOnError, error, variables)) {
+        const burst = burstOf(queryClient, groupKey);
+        burst.stale = true;
+        burst.keys.push(...keysFor(variables));
+      }
       const doToast = config.shouldToast?.() ?? true;
-      if (doToast) showToast("error", messages, null, variables, error as Error, instanceToast);
-      onError?.(error as Error, variables);
+      if (doToast) showToast("error", messages, null, variables, error, instanceToast);
+      onError?.(error, variables);
     },
 
-    onSettled: (data, error, variables) => {
-      // Last-standing invalidation: while other writes for the same resource
-      // are still pending, skip — the final one refetches once, with every
-      // optimistic layer already applied. (`isMutating` still counts THIS
-      // mutation during its own onSettled, hence === 1, not === 0.)
-      if (mutationKey && queryClient.isMutating({ mutationKey: mutationKey as unknown[] }) === 1) {
-        invalidateAll(variables);
-      }
-      onSettled?.(data, error as Error | null, variables);
+    onSettled: async (data, error, variables) => {
+      // Last-standing invalidation: while other writes of the group are still pending, skip — the
+      // final one refetches once, with every optimistic layer already applied. (`isMutating` still
+      // counts THIS mutation during its own onSettled, hence === 1, not === 0.)
+      const done = settleBurst(queryClient, groupKey, awaitInvalidation, refresh(variables));
+      onSettled?.(data, error, variables);
+      if (awaitInvalidation) await done;
     },
   });
 }

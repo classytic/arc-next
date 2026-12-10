@@ -45,6 +45,10 @@ Without `configureToast`, mutation feedback is a silent no-op (0.12+) — the SD
 
 `getToken` **must be synchronous** — cache async tokens out-of-band. Promise returns are dropped + warned in dev.
 
+**Same-origin API.** An app served from the same origin as its API passes a path: `configureClient({ baseUrl: "/" })` (or `"/api"`). Requests, streams, uploads and downloads resolve it against the page. It is browser only: on a server a path throws and points you to `createServerClient({ baseUrl: "https://..." })`. An empty `baseUrl` still throws.
+
+**Freshness comes from the QueryClient.** Hooks add no `staleTime`, `gcTime`, `retry` or `refetchOnWindowFocus` of their own: a read uses the call's value, else the resource's `defaults`, else the QueryClient's default. Give `QueryClientProvider` `getQueryClient()` (`/query-client`: 5 min stale, no retry, no focus refetch), or set `defaultOptions.queries.staleTime` on your own client. In development a hook under a client with no default staleTime warns once.
+
 ## Quick Start
 
 The whole minimal path: define the resource once, read it with hooks or with plain TanStack, and
@@ -153,6 +157,15 @@ await create({ data, organizationId }, { onSuccess: (item) => navigate(...) });
 ```
 
 - All mutations are optimistic with automatic rollback on error.
+- **Freshness:** `defaults: { staleTime }` per resource (`{ ...QUERY_CONFIGS.static }` for reference
+  data), else the QueryClient's default (see Setup); a per-call value wins.
+- **`awaitInvalidation`:** `await update(params, { awaitInvalidation: true })` resolves after the
+  lists, the record, and `defaults.invalidates` refetched (for a burst, after the last write settled).
+- **`invalidateOnError`:** `update(params, { invalidateOnError: true })`, or `defaults.invalidateOnError`
+  for the resource, refetches the record when the server refuses the write (stale version, conflict).
+- **`defaults.invalidates`** (`[otherResource.keyRoot]`) is refreshed by every write of the resource:
+  CRUD, bulk, restore, `useAction`, `useCustomMutation`, `useUpload` (so `useResourceAction` and
+  `useRouteAction` too), each key once.
 - **Tenant vs filter.** The tenant (`x-organization-id`) is the configured org or the read's
   `organizationId` option (`null` = no org header); it is resolved before the key is built and keyed
   in the identity partition (see Cache & Keys). `params` are the query string: an `organizationId`
@@ -249,7 +262,23 @@ const recent = await api.invokeRoute<OffsetPaginationResult<Todo>>({
 });
 ```
 
-The `useAction` hook (returned from `createCrudHooks`) wraps `api.dispatchAction()` with toast + invalidation. Custom routes get first-class option factories, keyed under `KEYS.routes()` (never hand-build their keys):
+The `useAction` hook (returned from `createCrudHooks`) wraps `api.dispatchAction()` with toast + invalidation. Every write hook (`useAction`, `useCustomMutation`, and `useResourceAction` / `useRouteAction` / `useQuietRouteAction` in `/sdk/hooks`) takes the same three options:
+
+```ts
+useAction({
+  action: "markRead",
+  awaitInvalidation: true,            // mutateAsync resolves after the refetch
+  invalidateOnError: true,            // refetch when refused (default with `optimistic`; false opts out)
+  optimistic: {                       // painted at once, rolled back on refusal
+    queryKeys: [KEYS.custom("feed")],
+    update: (page, vars) => markRow(page, vars.id),
+  },
+});
+```
+
+Overlapping optimistic writes of one group (`optimisticGroup`: the roots they paint, or the
+resource) never undo each other: a refused write rolls back only when no other write of the group is
+in flight; otherwise its paint stays until the last one settles and the caches refetch once. Custom routes get first-class option factories, keyed under `KEYS.routes()` (never hand-build their keys):
 
 ```ts
 // GET /iam/me with the token but NO org header
@@ -1024,6 +1053,8 @@ cache.setDetail(qc, id, doc, P);        // omitted P: the default partition (sig
 cache.getDetail(qc, id, P);
 cache.invalidateDetail(qc, id);         // every variant of the record
 cache.invalidateForChange(qc, { op: "update", id }); // what one write makes stale
+cache.setCustom(qc, ["detail", id], doc);  // the entry useRouteQuery(hooks, ["detail", id]) reads
+cache.getCustom(qc, ["detail", id]);
 ```
 
 What every key guarantees, and what is deliberately not keyed: [Guarantees](#guarantees).
@@ -1038,6 +1069,22 @@ const { mutateAsync: publish, isPending } = useMutationWithTransition({
   invalidateQueries: [productKeys.all],
   messages: { success: "Published!" },
 });
+```
+
+A write with **no toast** (a download, a staging upload, autosave, a read mark), the error returned
+for the screen to word:
+
+```ts
+import { useQuietMutation } from "@classytic/arc-next/mutation";
+import { useDownload } from "@classytic/arc-next/sdk/hooks";
+
+const stage = useQuietMutation((input: { file: File }) => api.stage(input.file));
+const markRead = useQuietMutation((id: string) => markReadOnServer(id), {
+  optimistic: { queryKeys: [KEYS.custom("feed")], update: (page, id) => markRow(page, id) },
+  invalidate: [KEYS.all],             // awaited by default
+});
+const pdf = useDownload((id: string) => streamDownload({ path: `reports/${id}/pdf` }), "report.pdf");
+pdf.mutate(id);                       // saves the file; pdf.data?.truncated, pdf.error
 ```
 
 `useOptimisticMutation` adds key-aware optimistic cache updates with rollback; for a CRUD write prefer `useMutation(hooks.queries.update())` (shares the resource's write key, so `usePendingWrites` sees it), and for a custom route `useMutation(hooks.queries.routeMutation(path, { invalidates }))`.
@@ -1121,7 +1168,7 @@ Generic building blocks for a Next.js app on an arc API. The host supplies every
 | `/sdk/init` | `initSDK(config)`: one boot call for client, auth, toast (message keys resolved at display time), navigation, messages. `"use client"`. |
 | `/sdk/messages` | Message KEYS instead of English: `registerCrudMessages`, `configureMessages(resolver, { keyPrefix })`, `listMessageKeys`, `resolveToastText`, `localizeToastHandler`. The resolver context carries the server `code` and `details` of a refused request. |
 | `/sdk/actions` | `defineCommitAction`, `defineAction`, `defineRouteAction`, `runAction`, `runRouteAction`: one typed descriptor per verb (method, path, body, params, message keys). |
-| `/sdk/hooks` | `useResourceAction`, `useRouteAction`, `useQuietRouteAction`, `useRouteQuery`, `useRouteList` (`enabled`, `placeholderData`), `toastCrudSuccess`. Composes `createCrudHooks` bundles. `"use client"`. |
+| `/sdk/hooks` | `useResourceAction`, `useRouteAction`, `useQuietRouteAction` (`optimistic`, `invalidate`), `useDownload`, `useRouteQuery` (`keepPrevious`), `useRouteList` (keeps the previous page by default; `keepPrevious: false`, `enabled`, `placeholderData`), `toastCrudSuccess`. Composes `createCrudHooks` bundles. `"use client"`. |
 | `/sdk/resource` | `defineSdkResource`, `keyRoot`, `invalidateRoots`: route, cache key root, names and permission in one definition. |
 | `/sdk/download` | `createDownloader` / `streamDownload` / `saveDownload`: streamed file download, token in a header, filename from `content-disposition`, `truncated` from a configurable header. |
 | `/sdk/errors`, `/sdk/error-capture`, `/sdk/route`, `/sdk/localized` | `errorCode` / `errorStatus` / `errorDetails` / `mapError` / `SdkRequestError`; the refused-response ring behind the message context; `enc` / `compact` / `fetchAllPages`; `localized` / `localizedName`. |

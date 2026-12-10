@@ -33,13 +33,17 @@ Operators go in params with bracket keys: `"priority[gte]": 5`, `"title[contains
 | `useList(params, options)`, `useInfiniteList`, `useSuspenseList` | Lists; `{ items, pagination, isLoading, isPlaceholderData, dataUpdatedAt, refetch }`; `keepPrevious` (default on for `useList`, off for `useInfiniteList`) |
 | `useCursorPager(params, options)` | Previous / Next one page at a time over a keyset list; `{ items, page, hasPrev, hasNext, prev, next, goTo }`; new params restart at page 1 |
 | `useDetail(id, options)`, `useSuspenseDetail` | `{ item, isPlaceholderData }` |
-| `useActions()` | `create`, `update`, `remove`, `restore` with optimistic update and rollback |
+| `useActions()` | `create`, `update`, `remove`, `restore` with optimistic update and rollback; per call `{ awaitInvalidation, invalidateOnError, silent }` |
 | `useBulkActions()` | With `withBulk` |
 | `useCount`, `useAggregation(name, filter)` | Counts and aggregations |
 | `useAction({ action })` | Action-router verb with toast and invalidation |
 | `useCustomMutation({ mutationFn, invalidateQueries, messages })` | Anything else, same toast rules |
+
+Write hooks (`useAction`, `useCustomMutation`, `useResourceAction`, `useRouteAction`) take `awaitInvalidation`, `invalidateOnError` (default on with `optimistic`) and `optimistic: { queryKeys, update }`. Overlapping optimistic writes (`optimisticGroup`) roll back only when none other is in flight; the last refetches.
 | `useUpload`, `useResourceSync`, `useNavigation` | Upload, live invalidation, push with cache prefill |
 | `useDeleted`, `useDetailBySlug`, `useTree`, `useChildren`, `useSearchEngine`, `useSearchSimilar`, `useEmbed` | Preset hooks; throw at call time if the api lacks the preset wrapper |
+
+Freshness: the call's `staleTime`, else `defaults.staleTime` (`{ ...QUERY_CONFIGS.static }`), else the QueryClient's; use `getQueryClient()` (dev warning when a client has none). `defaults.invalidates: [other.keyRoot]` applies to every write of the resource, once; `defaults.invalidateOnError` refetches a refused record.
 
 Options on reads: `public: true` (no token needed), `enabled`, `staleTime`, `select`, `initialData`, `organizationId` (the tenant; `null` = no org header), `auth` (`"omit"` anonymous, `"inherit"` overrides `readAuth`), `scope`. Params are the query string: an `organizationId` param is a filter, never the tenant.
 
@@ -63,9 +67,10 @@ KEYS.detail(id);                        // prefix of every variant (invalidation
 KEYS.routes(); KEYS.route("/stats", params, p);   // custom-route reads
 cache.invalidateAll(qc); cache.invalidateLists(qc); cache.invalidateDetail(qc, id);
 cache.setDetail(qc, id, doc, p);        // raw doc, no envelope, into that partition
+cache.setCustom(qc, ["detail", id], doc); // what useRouteQuery(hooks, ["detail", id]) reads
 ```
 
-Server-safe helpers in `/cache`: `createQueryKeys`, `createCacheUtils`, `extractItems`, `extractItem`, `getItemId`, `normalizePagination`, `updateListCache`, `prependToListCache`, `replaceItemInListCache`, `arcTag`, `QUERY_CONFIGS` (`realtime`, `frequent`, `stable`, `static`).
+Server-safe in `/cache`: `createQueryKeys`, `createCacheUtils`, `extractItems`, `extractItem`, `getItemId`, `normalizePagination`, `updateListCache`, `prependToListCache`, `replaceItemInListCache`, `arcTag`, `QUERY_CONFIGS`.
 
 ## Custom routes (never hand-build their keys)
 
@@ -91,10 +96,12 @@ const { mutateAsync, isPending } = useMutationWithTransition({
 
 `useOptimisticMutation` adds a key-aware updater `(old, vars, queryKey)` with rollback. Without `configureToast` toasts are a silent no-op; errors still reject.
 
+No toast at all (downloads, staging uploads, read marks): `useQuietMutation(fn, { invalidate, optimistic, scope })` (`/mutation`). The error is returned, never shown; invalidation is awaited.
+
 ## Presets (wrap only what the backend mounts)
 
 `withSoftDelete` (`getDeleted`, `restore`), `withBulk` (`bulkCreate`, `bulkUpdate`, `bulkDelete`), `withSlugLookup` (`getBySlug`), `withTree` (`getTree`, `getChildren`), `withSearchPreset` (`searchEngine`, `searchSimilar`, `embed`), `withHistory` (`history(id)` audit timeline). Each is `with<Preset>(api)` imported from `/presets/<name>`. Preset methods are async and use only the public `request()` surface.
 
 ## Query client
 
-`getQueryClient()` (`/query-client`): new per request on the server, singleton in the browser. Defaults: staleTime 5 min, gcTime 30 min, retry 0, no refetch on focus. `retry` means what it means in TanStack (`true` no limit, a count, or a function); a 429 quota error is never retried.
+`getQueryClient()` (`/query-client`): new per request on the server, singleton in the browser. Its defaults are the ones every hook inherits: staleTime 5 min, gcTime 30 min, retry 0, no refetch on focus. `retry` means what it means in TanStack (`true` no limit, a count, or a function); a 429 quota error is never retried.

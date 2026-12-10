@@ -11,6 +11,10 @@ configureToast({ success: toast.success, error: toast.error });
 configureNavigation(useRouter);        // before createCrudHooks()
 ```
 
+`baseUrl` is the API's absolute address, or a path (`"/"`, `"/api"`) for an app on the API's own origin (browser only; a server needs the absolute address, so a path there throws). An empty `baseUrl` throws.
+
+Reads inherit the QueryClient's freshness: give `QueryClientProvider` `getQueryClient()` (`/query-client`), or set `defaultOptions.queries.staleTime` on your own client (development warns when it is unset).
+
 | `authMode` | When |
 |---|---|
 | `bearer` (default) | `getToken()` returns the token; reads wait for a token |

@@ -1,12 +1,14 @@
 "use client";
 
+import type { QueryKey } from "@tanstack/react-query";
 // Resource-level policy. Auth is resolved lazily; no per-request identity is captured here.
 import { authGate } from "../auth/auth-gate.js";
 import type { RequestAuth, ToastHandler, UseRouterHook } from "../client/client.js";
 import { getAuthMode, getClientAuthContext, hasGlobalStaticAuth } from "../client/client.js";
 import type { KeyPartition } from "./cache.js";
-import { createCacheUtils, DEFAULT_QUERY_CONFIG, getItemId } from "./cache.js";
+import { createCacheUtils, getItemId } from "./cache.js";
 import type { CrudHooksConfig } from "./crud-types.js";
+import { uniqueKeys } from "./defaults.js";
 import type { InfiniteListQueryOptions, ListQueryOptions, RequestPassthrough } from "./query.js";
 import { createEntityQueries, type EntityApi, type QueryFnContext } from "./query-options.js";
 
@@ -98,10 +100,10 @@ export function createCrudContext<T, TCreate = Partial<T>, TUpdate = Partial<T>>
   // Lazy: read at query time, not factory time (global config can change after createCrudHooks)
   const resolveAuthMode = () => client?.config?.authMode ?? getAuthMode();
 
+  // No freshness of its own: a value the resource does not set stays unset, so every read inherits
+  // the QueryClient's defaults (`getQueryClient(overrides)`) unless the resource or the call sets it.
   const config = {
-    ...DEFAULT_QUERY_CONFIG,
     ...defaults,
-    structuralSharing: defaults.structuralSharing,
     messages: {
       createSuccess: `${singular} created successfully`,
       createError: `Failed to create ${singular.toLowerCase()}`,
@@ -112,6 +114,14 @@ export function createCrudContext<T, TCreate = Partial<T>, TUpdate = Partial<T>>
       ...defaults.messages,
     },
   };
+
+  /**
+   * The keys a write of this resource makes stale: the hook's own, plus the resource's
+   * `defaults.invalidates`, each once. A key under another key of the set is dropped (the prefix
+   * already reaches it), so a verb never refetches the same query twice.
+   */
+  const withResourceInvalidates = (keys: readonly QueryKey[]): QueryKey[] =>
+    uniqueKeys([...keys, ...(config.invalidates ?? [])]);
 
   // `enabled` for every read hook below. When this resource is declared
   // `defaultPublic: true` (its endpoints are `allowPublic` — e.g. a storefront
@@ -234,6 +244,7 @@ export function createCrudContext<T, TCreate = Partial<T>, TUpdate = Partial<T>>
     readEnabled,
     listFreshness,
     seed,
+    withResourceInvalidates,
   };
 }
 

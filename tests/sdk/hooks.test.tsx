@@ -8,6 +8,7 @@ import { configureToast } from "../../src/query/mutation.js";
 import { defineCommitAction, defineRouteAction, type RouteApi } from "../../src/sdk/actions.js";
 import { clearServerErrors } from "../../src/sdk/error-capture.js";
 import {
+  useDownload,
   useQuietRouteAction,
   useResourceAction,
   useRouteAction,
@@ -440,5 +441,254 @@ describe("toastCrudSuccess", () => {
     });
     toastCrudSuccess(routes, "update");
     expect(toast.success).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("0.25 write and paging options on the sdk hooks", () => {
+  const routeApi = (impl: RouteApi["invokeRoute"]): RouteApi => ({
+    invokeRoute: impl,
+    dispatchAction: vi.fn() as never,
+  });
+
+  it("useRouteList keeps the previous page by default; keepPrevious: false opts out", async () => {
+    boot();
+    const { hooks, wrapper } = setup();
+    const load = vi.fn(async (query: { page: number }) => ({ rows: [query.page] }));
+    const kept = renderHook(({ page }) => useRouteList(hooks, { page }, load), {
+      wrapper,
+      initialProps: { page: 1 },
+    });
+    await waitFor(() => expect(kept.result.current.data).toEqual({ rows: [1] }));
+    kept.rerender({ page: 2 });
+    expect(kept.result.current.data).toEqual({ rows: [1] });
+    expect(kept.result.current.isPlaceholderData).toBe(true);
+    await waitFor(() => expect(kept.result.current.data).toEqual({ rows: [2] }));
+
+    const dropped = renderHook(
+      ({ page }) => useRouteList(hooks, { page, v: "x" }, load, {}, { keepPrevious: false }),
+      { wrapper, initialProps: { page: 1 } },
+    );
+    await waitFor(() => expect(dropped.result.current.data).toEqual({ rows: [1] }));
+    dropped.rerender({ page: 3 });
+    expect(dropped.result.current.data).toBeUndefined();
+    expect(dropped.result.current.isPlaceholderData).toBe(false);
+  });
+
+  it("useRouteQuery: keepPrevious opts in for a paged route read", async () => {
+    boot();
+    const { hooks, wrapper } = setup();
+    const { result, rerender } = renderHook(
+      ({ page }) => useRouteQuery(hooks, ["queue", page], async () => page, { keepPrevious: true }),
+      { wrapper, initialProps: { page: 1 } },
+    );
+    await waitFor(() => expect(result.current.data).toBe(1));
+    rerender({ page: 2 });
+    expect(result.current.data).toBe(1);
+    await waitFor(() => expect(result.current.data).toBe(2));
+  });
+
+  it("useRouteAction: the resource's defaults.invalidates applied once, awaitInvalidation, invalidateOnError", async () => {
+    boot();
+    const api = {
+      getAll: vi.fn(),
+      getById: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+    } as unknown as CrudApi<Item>;
+    const hooks = createCrudHooks<Item>({
+      api,
+      entityKey: "graded",
+      singular: "Item",
+      defaults: { invalidates: [["kpi"]] },
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 }, mutations: { retry: false } },
+    });
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client: queryClient }, children);
+    let version = 1;
+    const read = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+      return { version };
+    });
+    let refuse = false;
+    const grade = defineRouteAction<{ id: string }, { ok: boolean }>({
+      key: "hooks.grade",
+      method: "POST",
+      path: ({ id }) => `/${id}/grade`,
+      silent: true,
+    });
+    const invoke = vi.fn(async () => {
+      if (refuse) throw new Error("stale version");
+      version += 1;
+      return { ok: true };
+    });
+    const spy = vi.spyOn(queryClient, "invalidateQueries");
+    const view = renderHook(
+      () => ({
+        record: useRouteQuery(hooks, ["detail", "g1"], read, { public: true }),
+        grade: useRouteAction(hooks, routeApi(invoke as never), grade, {
+          awaitInvalidation: true,
+          invalidateOnError: true,
+          invalidateQueries: [hooks.KEYS.all, ["kpi"]],
+        }),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(view.result.current.record.data).toEqual({ version: 1 }));
+    await act(async () => {
+      await view.result.current.grade.mutateAsync({ id: "g1" });
+      // Awaited: the route read already holds the new version.
+      expect(queryClient.getQueryData(hooks.KEYS.custom("detail", "g1"))).toEqual({ version: 2 });
+    });
+    const kpi = spy.mock.calls.filter(([f]) => JSON.stringify(f?.queryKey) === '["kpi"]');
+    expect(kpi).toHaveLength(1);
+
+    refuse = true;
+    version = 7; // someone else graded meanwhile
+    await act(async () => {
+      await view.result.current.grade.mutateAsync({ id: "g1" }).catch(() => undefined);
+      expect(queryClient.getQueryData(hooks.KEYS.custom("detail", "g1"))).toEqual({ version: 7 });
+    });
+  });
+
+  it("useResourceAction optimistic: the update sees the flat vars; rolled back on refusal", async () => {
+    boot();
+    const { api, hooks, queryClient, wrapper } = setup({
+      dispatchAction: vi.fn(async () => {
+        await new Promise((r) => setTimeout(r, 200));
+        throw new Error("refused");
+      }),
+    });
+    const rename = defineCommitAction<{ name: string }, Item>("rename", {
+      key: "hooks.rename",
+      silent: true,
+    });
+    const key = hooks.KEYS.custom("board");
+    queryClient.setQueryData(key, { name: "old" });
+    const seen: unknown[] = [];
+    const { result } = renderHook(
+      () =>
+        useResourceAction(hooks, rename, {
+          invalidateOnError: false,
+          optimistic: {
+            queryKeys: [key],
+            update: (_old, vars) => {
+              seen.push(vars);
+              return { name: vars.name };
+            },
+          },
+        }),
+      { wrapper },
+    );
+    let pending: Promise<unknown> = Promise.resolve();
+    act(() => {
+      pending = result.current.mutateAsync({ id: "1", name: "new" }).catch(() => undefined);
+    });
+    await waitFor(() => expect(queryClient.getQueryData(key)).toEqual({ name: "new" }));
+    expect(seen[0]).toEqual({ id: "1", name: "new" });
+    await act(async () => {
+      await pending;
+    });
+    expect(queryClient.getQueryData(key)).toEqual({ name: "old" });
+    expect(api.dispatchAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("useQuietRouteAction optimistic: painted at once, no toast, rolled back and refetched on refusal", async () => {
+    const toast = boot();
+    const { hooks, queryClient, wrapper } = setup();
+    const key = hooks.KEYS.custom("unread");
+    const read = vi.fn(async () => ({ count: 4 }));
+    const markRead = defineRouteAction<{ id: string }, unknown>({
+      key: "hooks.markRead",
+      method: "POST",
+      path: ({ id }) => `/${id}/read`,
+    });
+    const view = renderHook(
+      () => ({
+        unread: useRouteQuery(hooks, ["unread"], read, { public: true }),
+        mark: useQuietRouteAction(
+          routeApi(async () => {
+            await new Promise((r) => setTimeout(r, 200));
+            throw new Error("gone");
+          }),
+          markRead,
+          {
+            optimistic: {
+              queryKeys: [key],
+              update: (old) => ({ count: (old as { count: number }).count - 1 }),
+            },
+          },
+        ),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(view.result.current.unread.data).toEqual({ count: 4 }));
+    read.mockResolvedValue({ count: 2 });
+    let pending: Promise<unknown> = Promise.resolve();
+    act(() => {
+      pending = view.result.current.mark.mutateAsync({ id: "n1" }).catch(() => undefined);
+    });
+    await waitFor(() => expect(queryClient.getQueryData(key)).toEqual({ count: 3 }));
+    await act(async () => {
+      await pending;
+    });
+    // Refetched after the refusal (default for an optimistic write): the server's count.
+    expect(queryClient.getQueryData(key)).toEqual({ count: 2 });
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("useDownload saves the file under the server's name (or the fallback), quietly, and reports truncation", async () => {
+    const toast = boot();
+    const { wrapper } = setup();
+    const clicks: string[] = [];
+    const createElement = document.createElement.bind(document);
+    const make = vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      const el = createElement(tag) as HTMLAnchorElement;
+      if (tag === "a") el.click = () => clicks.push(el.download);
+      return el;
+    }) as typeof document.createElement);
+    const url = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
+    url.createObjectURL = () => "blob:x";
+    url.revokeObjectURL = () => {};
+    const file = (filename: string | null, truncated: boolean) => ({
+      status: 200,
+      filename,
+      contentType: "text/csv",
+      truncated,
+      stream: null,
+      blob: async () => new Blob(["a,b"]),
+    });
+    const { result } = renderHook(
+      () =>
+        useDownload(
+          async (input: { named: boolean }) =>
+            input.named ? file("report.csv", true) : file(null, false),
+          (input) => (input.named ? "unused.csv" : "fallback.csv"),
+        ),
+      { wrapper },
+    );
+    await act(async () => {
+      expect(await result.current.mutateAsync({ named: true })).toEqual({
+        filename: "report.csv",
+        truncated: true,
+      });
+      await result.current.mutateAsync({ named: false });
+    });
+    expect(clicks).toEqual(["report.csv", "fallback.csv"]);
+    const failing = renderHook(
+      () =>
+        useDownload(async () => {
+          throw new Error("refused");
+        }, "x.csv"),
+      { wrapper },
+    );
+    await act(async () => {
+      await failing.result.current.mutateAsync().catch(() => undefined);
+    });
+    await waitFor(() => expect(failing.result.current.error?.message).toBe("refused"));
+    expect(toast.error).not.toHaveBeenCalled();
+    make.mockRestore();
   });
 });

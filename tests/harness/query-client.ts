@@ -1,8 +1,8 @@
 /**
  * The one QueryClient + render harness every React test uses.
  *
- * `createTestQueryClient`: no retries (a failure surfaces at once) and `gcTime: Infinity` (an
- * unobserved query is not collected mid-test). `createWrapper` / `renderWithClient`: render under
+ * `createTestQueryClient`: no retries (a failure surfaces at once), `gcTime: Infinity` (an
+ * unobserved query is not collected mid-test) and arc's 5-minute `staleTime`. `createWrapper` / `renderWithClient`: render under
  * a `QueryClientProvider`, optionally inside a Suspense boundary for suspense hooks.
  */
 
@@ -13,7 +13,8 @@ import React from "react";
 export function createTestQueryClient(): QueryClient {
   return new QueryClient({
     defaultOptions: {
-      queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+      // arc's own freshness (`getQueryClient()`): hooks inherit the client's staleTime.
+      queries: { retry: false, gcTime: Number.POSITIVE_INFINITY, staleTime: 5 * 60 * 1000 },
       mutations: { retry: false },
     },
   });

@@ -28,6 +28,7 @@ export type {
   NavigationOptions,
   PendingWrite,
   UpdateParams,
+  WriteHookOptions,
 } from "./crud-types.js";
 
 // ============================================================================
