@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.27.0 — 2026-12-20
+
 - `./auth-social` exposes `discoverSocialProviders` with distinct ready and unavailable outcomes. Browser and native sign-in send `requestSignUp` only on explicit enrollment.
 
 ## 0.26.0 — 2026-12-19
