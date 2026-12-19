@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `./auth-social` exposes `discoverSocialProviders` with distinct ready and unavailable outcomes. Browser and native sign-in send `requestSignUp` only on explicit enrollment.
+
 ## 0.26.0 — 2026-12-19
 
 - **`@classytic/arc-next/presets/data-cleanup`** (client): `createDataCleanupHooks({ api, paths?, pollMs? })` over arc's cleanup module (`GET /recipes` with each recipe's declared `parameters` schema and `confirmationPhrase`, `POST /preview`, `POST /runs`, `GET /runs/:id` polled until terminal, cancel, retry), spine-core's governance history (`/governance/cleanup-runs`, `/governance/cleanup-evidence`) and the archive resource (`/archives` list, `POST /archives/run` with optional `partition`, `GET /archives/download/:id`). `useRunCleanup().mutate({ plan, reason })` sends the previewed plan's digest, parameters, exclusions and confirmation phrase, so a UI confirms with one click. Keys come from `createEntityQueries`. Consumers: opt in. Test: `tests/query/data-cleanup.test.tsx`.
