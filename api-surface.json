@@ -158,7 +158,7 @@
       "JoseEncryptionOptions",
       "createJoseEncryption"
     ],
-    "typesHash": "ba8d49aa47988780"
+    "typesHash": "a602530fdecedae5"
   },
   "./field-encryption": {
     "runtime": [
@@ -214,7 +214,7 @@
       "isKeysetPagination",
       "isOffsetPagination"
     ],
-    "typesHash": "f4d9ccc4ff1e8f2f"
+    "typesHash": "34df246c009b67fa"
   },
   "./cache": {
     "runtime": [
@@ -261,7 +261,7 @@
       "syncDetailToLists",
       "updateListCache"
     ],
-    "typesHash": "0cd1e04bd813a110"
+    "typesHash": "7ddc7044b4a377d0"
   },
   "./query": {
     "runtime": [
@@ -301,7 +301,7 @@
       "useSuspenseDetailQuery",
       "useSuspenseListQuery"
     ],
-    "typesHash": "264107a14c136b8d"
+    "typesHash": "75d10d87c0d45b6a"
   },
   "./mutation": {
     "runtime": [
@@ -333,7 +333,7 @@
       "useOptimisticMutation",
       "useQuietMutation"
     ],
-    "typesHash": "8426c7910e454c24"
+    "typesHash": "4856d3358d3438e4"
   },
   "./hooks": {
     "runtime": [
@@ -433,7 +433,7 @@
       "cloudflareEdgeFromEnv",
       "purgeEdgeHost"
     ],
-    "typesHash": "7c36e26e7b42b592"
+    "typesHash": "4c422a913d05b49d"
   },
   "./react-native": {
     "runtime": [
@@ -457,7 +457,7 @@
       "QueryIslandTrigger",
       "createQueryIsland"
     ],
-    "typesHash": "6ac9f3af2e08349e"
+    "typesHash": "e1492c76b395a113"
   },
   "./devtools": {
     "runtime": [
@@ -482,7 +482,7 @@
       "createRequestClient",
       "forwardRequestHeaders"
     ],
-    "typesHash": "07af7a6c4de8b794"
+    "typesHash": "1e08ae8a97f452cf"
   },
   "./auth-gate": {
     "runtime": [
@@ -494,7 +494,7 @@
       "authGate",
       "queryAuthEnabled"
     ],
-    "typesHash": "45bdfdca2a828d85"
+    "typesHash": "b75fe2191e580384"
   },
   "./events": {
     "runtime": [
@@ -532,7 +532,7 @@
       "subscribeToEvents",
       "useEventStream"
     ],
-    "typesHash": "2251e98905ed95f9"
+    "typesHash": "cc1224297c1061ba"
   },
   "./sse-fetch": {
     "runtime": [
@@ -548,7 +548,7 @@
       "SseParserHandlers",
       "createSseParser"
     ],
-    "typesHash": "46bddc177a3e6c79"
+    "typesHash": "a163d99189a04cb5"
   },
   "./auth-token": {
     "runtime": [
@@ -625,7 +625,7 @@
       "startSocialSignIn",
       "toSocialError"
     ],
-    "typesHash": "29b7973969806598"
+    "typesHash": "343793160da86cd7"
   },
   "./google-one-tap": {
     "runtime": [
@@ -700,7 +700,7 @@
       "uploadWithProgress",
       "useUploadWithProgress"
     ],
-    "typesHash": "0dba7f99e9d7ee63"
+    "typesHash": "7fe76aced23dad8e"
   },
   "./presets/soft-delete": {
     "runtime": [
@@ -710,7 +710,7 @@
       "SoftDeleteMethods",
       "withSoftDelete"
     ],
-    "typesHash": "d7279ce2ddb3a415"
+    "typesHash": "4ef887afe8cb9b11"
   },
   "./presets/history": {
     "runtime": [
@@ -732,7 +732,7 @@
       "BulkMethods",
       "withBulk"
     ],
-    "typesHash": "4809d68e5dabda2e"
+    "typesHash": "c7af3c3c8941b539"
   },
   "./presets/slug": {
     "runtime": [
@@ -752,7 +752,7 @@
       "TreeMethods",
       "withTree"
     ],
-    "typesHash": "5b94d9710bd00f7b"
+    "typesHash": "ce69fb575aca0dd7"
   },
   "./presets/search": {
     "runtime": [
@@ -762,7 +762,35 @@
       "SearchPresetMethods",
       "withSearchPreset"
     ],
-    "typesHash": "49fbf3c8b4aeb096"
+    "typesHash": "850527390a5f12ce"
+  },
+  "./presets/data-cleanup": {
+    "runtime": [
+      "CLEANUP_TERMINAL_STATUSES",
+      "createDataCleanupHooks"
+    ],
+    "types": [
+      "ArchiveDownload",
+      "ArchiveRecord",
+      "ArchiveRunParams",
+      "CLEANUP_TERMINAL_STATUSES",
+      "CleanupActor",
+      "CleanupEvidenceRecord",
+      "CleanupParameter",
+      "CleanupParameterSchema",
+      "CleanupPlan",
+      "CleanupPlanItem",
+      "CleanupRecipeInfo",
+      "CleanupRun",
+      "CleanupRunStatus",
+      "CleanupStepProgress",
+      "DataCleanupHooks",
+      "DataCleanupHooksOptions",
+      "PreviewCleanupVariables",
+      "RunCleanupVariables",
+      "createDataCleanupHooks"
+    ],
+    "typesHash": "0e7c56bf69efcc04"
   },
   "./runtime": {
     "runtime": [
@@ -867,7 +895,7 @@
       "registerCrudMessages",
       "resolveToastText"
     ],
-    "typesHash": "a1347aaf67f3ebdb"
+    "typesHash": "03fc04f2ae136da3"
   },
   "./sdk/error-capture": {
     "runtime": [
@@ -930,7 +958,7 @@
       "setGlobalTransport",
       "withBareCollectionPaths"
     ],
-    "typesHash": "323029b64a48f0fa"
+    "typesHash": "9a446d1295644059"
   },
   "./sdk/download": {
     "runtime": [
@@ -954,7 +982,7 @@
       "saveDownload",
       "streamDownload"
     ],
-    "typesHash": "1430026eece8d3cf"
+    "typesHash": "f5de28b41ddd642b"
   },
   "./sdk/actions": {
     "runtime": [
@@ -986,7 +1014,7 @@
       "runAction",
       "runRouteAction"
     ],
-    "typesHash": "03062ca511390224"
+    "typesHash": "498311ce80ee5232"
   },
   "./sdk/route": {
     "runtime": [
@@ -1005,7 +1033,7 @@
       "fetchAllPages",
       "getRoute"
     ],
-    "typesHash": "3ca8772915afcebc"
+    "typesHash": "a27b7c7859972c6a"
   },
   "./sdk/localized": {
     "runtime": [
@@ -1035,7 +1063,7 @@
       "invalidateRoots",
       "keyRoot"
     ],
-    "typesHash": "cb606734b3609566"
+    "typesHash": "067ab48e34ccf7d3"
   },
   "./sdk/hooks": {
     "runtime": [
@@ -1064,7 +1092,7 @@
       "useRouteList",
       "useRouteQuery"
     ],
-    "typesHash": "8bccc42bdae18a6a"
+    "typesHash": "edc8d612fd42e2c0"
   },
   "./sdk/init": {
     "runtime": [
@@ -1098,6 +1126,6 @@
       "nextPageParam",
       "previousPageParam"
     ],
-    "typesHash": "fad8d89b98fe7764"
+    "typesHash": "6179694c4b18841b"
   }
 }

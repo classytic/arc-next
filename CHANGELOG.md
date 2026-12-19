@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.26.0 — 2026-12-19
+
+- **`@classytic/arc-next/presets/data-cleanup`** (client): `createDataCleanupHooks({ api, paths?, pollMs? })` over arc's cleanup module (`GET /recipes` with each recipe's declared `parameters` schema and `confirmationPhrase`, `POST /preview`, `POST /runs`, `GET /runs/:id` polled until terminal, cancel, retry), spine-core's governance history (`/governance/cleanup-runs`, `/governance/cleanup-evidence`) and the archive resource (`/archives` list, `POST /archives/run` with optional `partition`, `GET /archives/download/:id`). `useRunCleanup().mutate({ plan, reason })` sends the previewed plan's digest, parameters, exclusions and confirmation phrase, so a UI confirms with one click. Keys come from `createEntityQueries`. Consumers: opt in. Test: `tests/query/data-cleanup.test.tsx`.
+- 0.25.1: ranges from the fleet catalog, always >=floor (peers jose >=6.3.1, react >=19.3.1). Built with tsdown 0.23 and TypeScript 7 (declarations keep their docblocks), tested on vitest 5; installs with pnpm; release notes come from changesets. Consumers: meet the raised peer floors.
+
 ## 0.25.0 — 2026-12-10
 
 Peer `@classytic/repo-core` >=0.41.0.
@@ -1022,7 +1027,6 @@ cache behavior, executor-level pipeline guarantees, and arc-grade release gates.
 - **Typed quota 429s**: `isQuotaExceeded(err)` + `getQuotaDetails(err)` (`{ kind, used, limit, period, resetsAt }`); mutation toasts render the meter ("50 of 50 export.runs used — resets 8/1"); the shared query client NEVER retries `quota.exceeded` even when host retries are enabled (retry is now a guard function — cap semantics unchanged).
 - **Wire-type convention** documented (README): `createCrudApi<T>` takes kernel WIRE types, never mongoose doc types.
 - **`llms.txt`** ships in the package — push-based agent guidance ("hand-rolled fetch against an arc API is a bug"), mirroring arc 2.22's server-side move.
-
 
 ## 0.10.0
 

@@ -45,6 +45,7 @@ export const RN_SUBPATHS = [
   "./presets/slug",
   "./presets/tree",
   "./presets/search",
+  "./presets/data-cleanup",
 ];
 
 /** dist modules that are web / Next / Node only. */

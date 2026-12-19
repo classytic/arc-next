@@ -60,6 +60,7 @@ const BUDGETS = {
   "./presets/slug": 25_000,
   "./presets/tree": 25_000,
   "./presets/search": 25_000,
+  "./presets/data-cleanup": 40_000, // new subpath (Unreleased): governance hooks over ./query-options
   "./runtime": 1_500, // new subpath (Unreleased)
   "./csp": 3_000, // new subpath (Unreleased)
   "./auth-proxy": 1_800, // new subpath (Unreleased)

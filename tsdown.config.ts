@@ -37,6 +37,7 @@ export default defineConfig({
     'src/client/presets/slug.ts',
     'src/client/presets/tree.ts',
     'src/client/presets/search.ts',
+    'src/query/data-cleanup.ts',
     'src/client/runtime.ts',
     'src/platform/csp.ts',
     'src/auth/auth-proxy.ts',

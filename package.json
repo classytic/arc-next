@@ -1,6 +1,6 @@
 {
   "name": "@classytic/arc-next",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "description": "React + TanStack Query SDK for Arc resources",
   "type": "module",
   "sideEffects": false,
@@ -170,6 +170,10 @@
       "types": "./dist/client/presets/search.d.ts",
       "default": "./dist/client/presets/search.js"
     },
+    "./presets/data-cleanup": {
+      "types": "./dist/query/data-cleanup.d.ts",
+      "default": "./dist/query/data-cleanup.js"
+    },
     "./runtime": {
       "types": "./dist/client/runtime.d.ts",
       "default": "./dist/client/runtime.js"
@@ -253,10 +257,10 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "push": "classytic-push",
-    "release:tag": "node -e \"require('child_process').execSync('npm run push -- v'+require('./package.json').version,{stdio:'inherit'})\"",
-    "release": "npm run push -- main && npm run release:tag && npm publish",
-    "prepublishOnly": "npm run gate",
-    "gate": "npm run typecheck && npm run typecheck:tests && npm run lint && npm run check:dead-code && npm test && npm run test:types && npm run build && npm run check:package && npm run check:api-surface && npm run check:server-import && npm run check:rn-boundary && npm run check:bundle && npm run check:fixtures && npm run check:skills",
+    "release:tag": "node -e \"require('child_process').execSync('pnpm run push -- v'+require('./package.json').version,{stdio:'inherit'})\"",
+    "release": "pnpm run push -- main && pnpm run release:tag && pnpm publish",
+    "prepublishOnly": "pnpm run gate && pnpm run build && pnpm run typecheck:dist && pnpm run lint:package",
+    "gate": "pnpm run typecheck && pnpm run typecheck:tests && pnpm run lint && pnpm run check:dead-code && pnpm test && pnpm run test:types && pnpm run build && pnpm run check:package && pnpm run check:api-surface && pnpm run check:server-import && pnpm run check:rn-boundary && pnpm run check:bundle && pnpm run check:fixtures && pnpm run check:skills",
     "typecheck:tests": "tsc --noEmit -p tsconfig.test.json",
     "check:package": "publint --strict && attw --pack . --profile esm-only",
     "check:api-surface": "node scripts/check-api-surface.mjs",
@@ -266,21 +270,25 @@
     "check:fixtures": "tsc -p fixtures/tsconfig.json",
     "check:skills": "node scripts/check-skills.mjs",
     "check:peer-floors": "node scripts/check-peer-floors.mjs",
-    "lint": "npm run lint:biome && npm run lint:query",
+    "lint": "pnpm run lint:biome && pnpm run lint:query",
     "check:dead-code": "knip",
     "check:rn-boundary": "node scripts/check-rn-boundary.mjs",
     "lint:query": "node tools/lint-query/node_modules/eslint/bin/eslint.js -c tools/lint-query/eslint.config.js --max-warnings 0 src",
     "lint:query:install": "npm --prefix tools/lint-query ci",
     "lint:biome": "biome check src/ tests/ scripts/ fixtures/ tools/lint-query/eslint.config.js",
     "test:types": "vitest run --project types",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "changeset": "changeset",
+    "lint:package": "publint --strict --pack pnpm && pnpm pack --out node_modules/.cache/lint-package.tgz && attw node_modules/.cache/lint-package.tgz --profile esm-only",
+    "lint:dependencies": "knip && knip --production",
+    "typecheck:dist": "node tests/dist-check/run.mjs"
   },
   "peerDependencies": {
-    "@classytic/repo-core": ">=0.41.0",
-    "@tanstack/react-query": ">=5.102.0",
+    "@classytic/repo-core": "catalog:peer",
+    "@tanstack/react-query": "catalog:peer",
     "@tanstack/react-query-devtools": ">=5.102.0",
-    "jose": ">=4.8.1",
-    "react": ">=19.0.0"
+    "jose": "catalog:peer",
+    "react": "catalog:peer"
   },
   "peerDependenciesMeta": {
     "react": {
@@ -300,25 +308,29 @@
     }
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "^0.18.5",
-    "@biomejs/biome": "^2.6.4",
-    "@classytic/dev-tools": ">=0.2.1",
-    "@classytic/repo-core": ">=0.41.0",
-    "@tanstack/react-query": "^5.107.1",
-    "@tanstack/react-query-devtools": "^5.107.1",
-    "@testing-library/react": "^16.3.3",
-    "@types/node": "^24.19.2",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
+    "@arethetypeswrong/cli": "catalog:",
+    "@biomejs/biome": "catalog:",
+    "@changesets/cli": "catalog:",
+    "@classytic/dev-tools": "catalog:fleet",
+    "@classytic/repo-core": "catalog:fleet",
+    "@tanstack/react-query": "catalog:",
+    "@tanstack/react-query-devtools": "5.108.7",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
     "@vitest/coverage-istanbul": "^5.1.0",
-    "jose": "^6.2.15",
-    "jsdom": "^30.1.3",
-    "knip": "^6.44.1",
-    "publint": "^0.3.25",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "tsdown": "^0.23.4",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
-  }
+    "jose": "catalog:",
+    "jsdom": "catalog:",
+    "knip": "catalog:",
+    "publint": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "tsdown": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  },
+  "packageManager": "pnpm@12.28.0"
 }

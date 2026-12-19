@@ -141,6 +141,7 @@ custom mutations ([Custom Mutations](#custom-mutations)), query islands and stre
 | `/presets/slug` | yes | `withSlugLookup` — adds `getBySlug` |
 | `/presets/tree` | yes | `withTree` — adds `getTree`, `getChildren` |
 | `/presets/search` | yes | `withSearchPreset` — adds `searchEngine`, `searchSimilar`, `embed` |
+| `/presets/data-cleanup` | client | `createDataCleanupHooks` — recipes with their parameter schema, preview, run (confirms with the plan's own phrase), run status polling, cancel, retry; governance run history and evidence; archive list, run, download |
 
 `sideEffects: false`. No barrel: every subpath is one entry module (source grouped by domain under `src/<domain>/`).
 
