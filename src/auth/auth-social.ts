@@ -630,28 +630,61 @@ export interface SocialProvider {
   name: string;
 }
 
-/**
- * The providers the server has enabled (`GET <authBase>/social/providers`), for rendering buttons
- * in a Server Component. Returns `[]` on any failure so the page still renders a password form.
- */
-export async function fetchSocialProviders(
+export type SocialProviderDiscovery =
+  | { state: "ready"; providers: SocialProvider[] }
+  | { state: "unavailable" };
+
+type DiscoveryInit = RequestInit & { next?: NextFetchOptions };
+
+async function readProviders(
   baseURL: string,
-  init?: RequestInit & { next?: NextFetchOptions },
-): Promise<SocialProvider[]> {
+  init: DiscoveryInit | undefined,
+  strict: boolean,
+): Promise<SocialProviderDiscovery> {
+  const unavailable = { state: "unavailable" } as const;
   try {
     const headers = new Headers(init?.headers);
     if (!headers.has("accept")) headers.set("accept", "application/json");
     const response = await fetch(`${trimSlash(baseURL)}/social/providers`, { ...init, headers });
-    if (!response.ok) return [];
+    if (!response.ok) return unavailable;
     const body = (await response.json()) as { providers?: unknown };
-    if (!Array.isArray(body?.providers)) return [];
-    return body.providers.flatMap((entry: unknown) => {
+    if (!Array.isArray(body?.providers)) return unavailable;
+    const seen = new Set<string>();
+    const providers: SocialProvider[] = [];
+    for (const entry of body.providers) {
       const { id, name } = (entry ?? {}) as { id?: unknown; name?: unknown };
-      return typeof id === "string" && id
-        ? [{ id, name: typeof name === "string" && name ? name : id }]
-        : [];
-    });
+      if (
+        typeof id !== "string" ||
+        !id ||
+        id.trim() !== id ||
+        seen.has(id) ||
+        (name !== undefined && (typeof name !== "string" || !name.trim()))
+      ) {
+        if (strict) return unavailable;
+        continue;
+      }
+      seen.add(id);
+      providers.push({ id, name: name ?? id });
+    }
+    return { state: "ready", providers };
   } catch {
-    return [];
+    return unavailable;
   }
+}
+
+/** A ready empty list means no social providers. An unavailable list gives no information about password access. */
+export function discoverSocialProviders(
+  baseURL: string,
+  init?: DiscoveryInit,
+): Promise<SocialProviderDiscovery> {
+  return readProviders(baseURL, init, true);
+}
+
+/** Best-effort buttons for pages with a known independent sign-in method. Use discoverSocialProviders for policy decisions. */
+export async function fetchSocialProviders(
+  baseURL: string,
+  init?: DiscoveryInit,
+): Promise<SocialProvider[]> {
+  const result = await readProviders(baseURL, init, false);
+  return result.state === "ready" ? result.providers : [];
 }

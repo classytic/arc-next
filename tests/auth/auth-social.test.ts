@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   completeSocialSignIn,
   createHandoffVerifier,
+  discoverSocialProviders,
   fetchSocialProviders,
   getLastAuthMethod,
   handoffChallenge,
@@ -354,5 +355,46 @@ describe("fetchSocialProviders", () => {
     expect(await fetchSocialProviders("https://api")).toEqual([]);
     spy.mockRejectedValueOnce(new TypeError("fetch failed"));
     expect(await fetchSocialProviders("https://api")).toEqual([]);
+  });
+});
+
+describe("discoverSocialProviders", () => {
+  it("distinguishes a password-only configuration from an outage", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(json(200, { providers: [] }));
+    expect(await discoverSocialProviders("https://api")).toEqual({ state: "ready", providers: [] });
+    spy.mockRejectedValueOnce(new TypeError("private diagnostic"));
+    expect(await discoverSocialProviders("https://api")).toEqual({ state: "unavailable" });
+  });
+
+  it("refuses an incomplete or ambiguous provider list as a whole", async () => {
+    const spy = vi.spyOn(globalThis, "fetch");
+    for (const body of [
+      {},
+      { providers: "google" },
+      { providers: [{ id: "google" }, null] },
+      { providers: [{ id: " " }] },
+      { providers: [{ id: "google" }, { id: "google" }] },
+    ]) {
+      spy.mockResolvedValueOnce(json(200, body));
+      expect(await discoverSocialProviders("https://api")).toEqual({ state: "unavailable" });
+    }
+    spy.mockResolvedValueOnce(json(503, { providers: [] }));
+    expect(await discoverSocialProviders("https://api")).toEqual({ state: "unavailable" });
+  });
+
+  it("projects public fields and uses just one request", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      json(200, {
+        providers: [{ id: "google", name: "Google", extra: "ignored" }, { id: "github" }],
+      }),
+    );
+    expect(await discoverSocialProviders("https://api")).toEqual({
+      state: "ready",
+      providers: [
+        { id: "google", name: "Google" },
+        { id: "github", name: "github" },
+      ],
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });
