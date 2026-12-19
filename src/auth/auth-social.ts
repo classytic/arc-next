@@ -301,8 +301,13 @@ export async function setLastAuthMethod(
 
 // ── Transport ───────────────────────────────────────────────────────────────────────────────────
 
+interface EnrollmentIntent {
+  /** Set only after the person chooses to create an account. The server still controls eligibility. */
+  requestSignUp?: boolean;
+}
+
 /** The input `signIn.social` receives (a structural slice of Better Auth's client). */
-export interface SocialSignInRequest {
+export interface SocialSignInRequest extends EnrollmentIntent {
   provider: string;
   callbackURL?: string;
   errorCallbackURL?: string;
@@ -402,7 +407,7 @@ export async function postAuthEndpoint(
 
 // ── Start ───────────────────────────────────────────────────────────────────────────────────────
 
-export interface StartSocialSignInOptions {
+export interface StartSocialSignInOptions extends EnrollmentIntent {
   /** Provider id as configured on the server (`"google"`, `"github"`, ...). */
   provider: string;
   /** Where to go after sign-in: a same-origin path. Anything else becomes `"/"`. */
@@ -445,6 +450,7 @@ export async function startSocialSignIn<R>(
   try {
     return await authClient.signIn.social({
       provider: options.provider,
+      ...(options.requestSignUp === true && { requestSignUp: true }),
       callbackURL: `${origin}${callbackPath}?${query(next)}`,
       errorCallbackURL: `${origin}${errorPath}?${query(next)}`,
       newUserCallbackURL: `${origin}${callbackPath}?${query(newUserNext)}&new=1`,
@@ -550,14 +556,16 @@ export async function completeSocialSignIn(
 /** A Better Auth client whose `signIn.social` accepts a provider ID token (no redirect). */
 export interface IdTokenSignInClient {
   signIn: {
-    social(input: {
-      provider: string;
-      idToken: { token: string; nonce?: string; accessToken?: string };
-    }): Promise<{ data?: unknown; error?: unknown } | unknown>;
+    social(
+      input: EnrollmentIntent & {
+        provider: string;
+        idToken: { token: string; nonce?: string; accessToken?: string };
+      },
+    ): Promise<{ data?: unknown; error?: unknown } | unknown>;
   };
 }
 
-export interface SignInWithIdTokenOptions {
+export interface SignInWithIdTokenOptions extends EnrollmentIntent {
   /** Provider id as configured on the server (`"google"`, `"apple"`). */
   provider: string;
   /** The ID token the native SDK returned (e.g. `@react-native-google-signin`). */
@@ -594,6 +602,7 @@ export async function signInWithIdToken(
   try {
     result = await authClient.signIn.social({
       provider: options.provider,
+      ...(options.requestSignUp === true && { requestSignUp: true }),
       idToken: {
         token: options.idToken,
         ...(options.nonce ? { nonce: options.nonce } : {}),

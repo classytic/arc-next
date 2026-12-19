@@ -108,6 +108,7 @@ describe("startSocialSignIn", () => {
     });
     expect(result).toEqual({ data: { url: "https://accounts.google.com/o/oauth2" }, error: null });
     const [input] = client.calls;
+    expect(input).not.toHaveProperty("requestSignUp");
     expect(input).toMatchObject({
       provider: "google",
       callbackURL: "https://app.example.com/auth/callback?next=%2Forders%3Ftab%3Dopen",
@@ -118,6 +119,16 @@ describe("startSocialSignIn", () => {
     expect(stored.provider).toBe("google");
     expect(typeof stored.createdAt).toBe("number");
     expect(input!.additionalData).toEqual({ handoff: await handoffChallenge(stored.verifier) });
+  });
+
+  it("asks to enroll only on an explicit create-account action", async () => {
+    const client = fakeClient();
+    await startSocialSignIn(client, {
+      provider: "google",
+      appOrigin: "https://app.example.com",
+      requestSignUp: true,
+    });
+    expect(client.calls[0]?.requestSignUp).toBe(true);
   });
 
   it("replaces an off-site next with / and rejects unsafe paths or origins", async () => {

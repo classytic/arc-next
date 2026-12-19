@@ -94,6 +94,21 @@ describe("signInWithIdToken (React Native)", () => {
     expect(methodStorage.map.get(LAST_AUTH_METHOD_KEY)).toBe("google");
   });
 
+  it("passes an explicit enrollment request alongside the ID token", async () => {
+    const social = vi.fn(async () => ({ data: { token: "bearer-2" } }));
+    await signInWithIdToken({ signIn: { social } }, createTokenStore(asyncStorage(), "token"), {
+      provider: "google",
+      idToken: "id-token",
+      requestSignUp: true,
+      methodStorage: asyncStorage(),
+    });
+    expect(social).toHaveBeenCalledWith({
+      provider: "google",
+      idToken: { token: "id-token" },
+      requestSignUp: true,
+    });
+  });
+
   it("maps a refusal to a UI intent and never throws", async () => {
     const tokens = createTokenStore(asyncStorage(), "token");
     const refused = await signInWithIdToken(
