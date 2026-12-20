@@ -1098,6 +1098,26 @@ pdf.mutate(id);                       // saves the file; pdf.data?.truncated, pd
 | `cookie` | Better Auth, session cookies | No token needed; `credentials: 'include'` automatic |
 | `header` | API keys (`x-api-key`, etc.) | Set `headerName` on `configureAuth` or `createClient` |
 
+### Public OAuth clients (`/auth-oauth`)
+
+Use `createOAuthClient` for a hosted authorization-code flow on an Arc OAuth provider. Configure an HTTPS auth mount and an exact registered redirect. Pass one storage adapter per browser tab or isolated server session. Keep a single client instance for that session. The storage interface accepts `sessionStorage` or an asynchronous adapter.
+
+```ts
+import { createOAuthClient } from "@classytic/arc-next/auth-oauth";
+
+const auth = createOAuthClient({
+  authUrl: "https://issuer.example/api/auth",
+  clientId: publicClientId,
+  redirectUri: "https://app.example/auth/callback",
+  scopes: ["openid"],
+  storage: sessionStorage,
+});
+```
+
+Call `startLogin({ returnTo: "/profile" })` on user action. Navigate to its returned URL. On the callback page, capture the URL, remove its query from history and call `handleCallback(url)` once. Use `getUserInfo()` for a user-initiated profile read. Use `accessToken()` for a protected API, scoped to that provider. Only deployments offering refresh should request `offline_access`. No background renewal runs.
+
+The client uses S256 PKCE and state. It consumes access tokens and does not verify ID tokens. A server establishing a separate product session must independently verify its identity proof and nonce. Disconnecting a product, revoking consent and signing out have different effects. A false `revoked` result from `logout()` means remote revocation is unconfirmed.
+
 ### Social sign-in (`/auth-social`, `/google-one-tap`)
 
 Client half of arc's `socialAuth()` plugin for bearer-token apps. The API never puts the session in a redirect URL: it lands the browser on your callback page with a one-time `#handoff=<code>`, and only the tab holding the matching verifier can exchange it.
@@ -1228,3 +1248,11 @@ MIT
 The code is MIT-licensed. **"Classytic", "arc", and the logos are trademarks of
 Classytic LLC** and are **not** licensed under MIT — see [TRADEMARK.md](TRADEMARK.md).
 Forks must be renamed; the license covers the code, not the brand.
+
+## Product sign-in
+
+Use `createProductLogin({ apiUrl, redirectUri, storage: sessionStorage })` from `@classytic/arc-next/auth-product`. Supply the product auth base URL and exact registered callback. Open the returned URL in the same tab. Exclude the callback and auth endpoints from caches.
+
+- `start()` and `finish(callbackUrl)` exchange one attempt for a product bearer.
+- `startLink(localBearer)` and `previewLink(callbackUrl, localBearer)` identify an account for review. Show both identities and call `confirmLink(confirmation, localBearer)` only on explicit confirmation.
+- Clear the callback query from browser history. On an uncertain result, check local state before retrying.

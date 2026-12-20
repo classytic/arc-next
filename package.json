@@ -1,6 +1,6 @@
 {
   "name": "@classytic/arc-next",
-  "version": "0.27.0",
+  "version": "0.28.0",
   "description": "React + TanStack Query SDK for Arc resources",
   "type": "module",
   "sideEffects": false,
@@ -121,6 +121,14 @@
     "./auth-token": {
       "types": "./dist/auth/auth-token.d.ts",
       "default": "./dist/auth/auth-token.js"
+    },
+    "./auth-product": {
+      "types": "./dist/auth/auth-product.d.ts",
+      "default": "./dist/auth/auth-product.js"
+    },
+    "./auth-oauth": {
+      "types": "./dist/auth/auth-oauth.d.ts",
+      "default": "./dist/auth/auth-oauth.js"
     },
     "./auth-social": {
       "types": "./dist/auth/auth-social.d.ts",
@@ -259,8 +267,8 @@
     "push": "classytic-push",
     "release:tag": "node -e \"require('child_process').execSync('pnpm run push -- v'+require('./package.json').version,{stdio:'inherit'})\"",
     "release": "pnpm run push -- main && pnpm run release:tag && pnpm publish",
-    "prepublishOnly": "pnpm run gate && pnpm run build && pnpm run typecheck:dist && pnpm run lint:package",
-    "gate": "pnpm run typecheck && pnpm run typecheck:tests && pnpm run lint && pnpm run check:dead-code && pnpm test && pnpm run test:types && pnpm run build && pnpm run check:package && pnpm run check:api-surface && pnpm run check:server-import && pnpm run check:rn-boundary && pnpm run check:bundle && pnpm run check:fixtures && pnpm run check:skills",
+    "prepublishOnly": "pnpm run gate && pnpm run typecheck:dist && pnpm run lint:package",
+    "gate": "pnpm run typecheck && pnpm run build && pnpm run typecheck:tests && pnpm run lint && pnpm run check:dead-code && pnpm test && pnpm run test:types && pnpm run check:package && pnpm run check:api-surface && pnpm run check:server-import && pnpm run check:rn-boundary && pnpm run check:bundle && pnpm run check:fixtures && pnpm run check:skills",
     "typecheck:tests": "tsc --noEmit -p tsconfig.test.json",
     "check:package": "publint --strict && attw --pack . --profile esm-only",
     "check:api-surface": "node scripts/check-api-surface.mjs",

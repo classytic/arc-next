@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   gate:
     name: Release gate (Node ${{ matrix.node }})
@@ -12,36 +15,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The locked toolchain (vitest 5, tsdown 0.23, jsdom 30) needs Node ^22.22.2 || ^24.15.0
-        # || >=26 (package.json `engines`; `.npmrc` engine-strict refuses anything older).
         node: ["22", "lts/*"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           check-latest: true
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            tools/lint-query/package-lock.json
-      - run: npm ci
-      # The query lint lane has its own lockfile install (TypeScript 5 for typescript-eslint).
-      - run: npm ci --prefix tools/lint-query
-      # Exactly the local prepublish gate (`prepublishOnly` runs this same script).
-      - run: npm run gate
+      - &pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint:query:install
+      - run: pnpm run prepublishOnly
 
   peer-minimums:
     name: Declared peer minimums
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - *checkout
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           check-latest: true
-          cache: npm
-      # Installs the EXACT floor of every declared peer range (read from
-      # package.json, so it cannot drift) into a temp copy and runs
-      # typecheck, typecheck:tests, test, build and check:fixtures there.
-      - run: npm run check:peer-floors
+      - *pnpm
+      - run: pnpm run check:peer-floors

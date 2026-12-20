@@ -25,6 +25,8 @@ export default defineConfig({
     'src/realtime/sse.ts',
     'src/realtime/sse-fetch.ts',
     'src/auth/auth-token.ts',
+    'src/auth/auth-product.ts',
+    'src/auth/auth-oauth.ts',
     'src/auth/auth-social.ts',
     'src/auth/google-one-tap.ts',
     'src/realtime/tab-leader.ts',

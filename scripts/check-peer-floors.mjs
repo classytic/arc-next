@@ -1,29 +1,8 @@
 #!/usr/bin/env node
-/**
- * Peer-floor gate: proves every `peerDependencies` floor (`>=X`) is real.
- *
- * Copies the repo (minus node_modules / dist / .git) into a temp dir, pins
- * each peer's devDependency to the EXACT floor version, installs, and runs
- * `typecheck`, `typecheck:tests`, `test`, `build` and `check:fixtures` there.
- * The working tree is never touched. A floor that is too low fails here.
- * Policy for the other direction: raise a floor only when this script fails
- * at the old floor, and say which API/behavior forced it in the CHANGELOG.
- * Never raise floors to "latest" alongside devDependency bumps.
- *
- * Companions are pinned with their peer: `react-dom` to the react floor,
- * `@types/react` / `@types/react-dom` to the latest patch of the react floor's
- * minor (types have their own patch cadence).
- *
- * Needs the npm registry (or a warm npm cache: installs use --prefer-offline),
- * so it is NOT in `npm test` / `prepublishOnly`. Run it as a release step and
- * in CI (`peer-minimums` job):
- *
- *   npm run check:peer-floors
- *   npm run check:peer-floors -- --set @tanstack/react-query@5.40.0   # bisect one peer
- *   npm run check:peer-floors -- --keep                               # keep the temp dir
+/** Check exact peer floors in a temporary install and verify the versions pnpm resolved.
+ * Use --set name@version to bisect one floor and --keep to inspect the scratch project.
  */
-
-import { spawnSync } from "node:child_process";
+import { execSync, spawnSync } from "node:child_process";
 import { cpSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -50,9 +29,14 @@ function floorOf(name, range) {
   return m[1];
 }
 
+const catalogs = JSON.parse(execSync("pnpm config get catalogs --json", { encoding: "utf8" }));
 const pins = {};
 for (const [name, range] of Object.entries(pkg.peerDependencies ?? {})) {
-  pins[name] = overrides.get(name) ?? floorOf(name, range);
+  const version = range.startsWith("catalog:")
+    ? catalogs[range.slice("catalog:".length) || "default"]?.[name]
+    : range;
+  if (!version) throw new Error(`Missing peer range for ${name} in ${range}`);
+  pins[name] = overrides.get(name) ?? floorOf(name, version);
 }
 if (pins.react) {
   const [major, minor] = pins.react.split(".");
@@ -63,18 +47,16 @@ if (pins.react) {
 for (const [name, version] of overrides) pins[name] ??= version;
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "arc-next-peer-floors-"));
-// Skip symlinks (local agent-skill links; Windows can't recreate them without
-// privileges). Top level: skip install/build output and dot-dirs (.git, agent
-// tooling); keep .npmrc (engine-strict). Below top level: copy everything.
+// Copy only source inputs. Exclude nested tooling installs and agent links.
 const SKIP = new Set(["node_modules", "dist", "coverage"]);
 cpSync(ROOT, tmp, {
   recursive: true,
   filter: (src) => {
-    if (lstatSync(src).isSymbolicLink()) return false;
+    if (lstatSync(src).isSymbolicLink() || SKIP.has(path.basename(src))) return false;
     if (path.dirname(src) !== ROOT) return true;
     const base = path.basename(src);
     if (base === ".npmrc") return true;
-    return !SKIP.has(base) && !base.startsWith(".") && !base.endsWith(".tgz");
+    return !base.startsWith(".") && !base.endsWith(".tgz");
   },
 });
 
@@ -86,9 +68,7 @@ console.log("[peer-floors] pins:");
 for (const [name, version] of Object.entries(pins)) console.log(`  ${name}@${version}`);
 console.log(`[peer-floors] workdir: ${tmp}`);
 
-// Under `npm run`, npm exports its resolved config as npm_config_* (including
-// local_prefix = THIS repo, and user-level keys a nested install rejects).
-// Strip them so the nested npm resolves config afresh for the temp dir.
+// Resolve config from the temporary workspace, independent of the caller’s install.
 const childEnv = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !/^npm_(config|package|lifecycle)_/i.test(k)),
 );
@@ -99,7 +79,8 @@ function run(cmd) {
   return r.status === 0;
 }
 
-let ok = run("npm install --prefer-offline --no-audit --no-fund --ignore-scripts");
+// Only the scratch project re-resolves its lockfile against the floor pins.
+let ok = run("pnpm install --prefer-offline --no-frozen-lockfile --ignore-scripts");
 
 if (ok) {
   // Prove the floors are what actually resolved (no hoisted newer copy).
@@ -120,8 +101,8 @@ const results = [];
 if (ok) {
   // build + check:fixtures: consumer fixtures type-check against the dist
   // emitted with the floor versions' types.
-  for (const script of ["typecheck", "typecheck:tests", "test", "build", "check:fixtures"]) {
-    const passed = run(`npm run ${script}`);
+  for (const script of ["typecheck", "build", "typecheck:tests", "test", "check:fixtures"]) {
+    const passed = run(`pnpm run ${script}`);
     results.push([script, passed]);
     if (!passed) ok = false;
   }

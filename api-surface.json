@@ -563,6 +563,33 @@
     ],
     "typesHash": "4e4fac5d3ce62011"
   },
+  "./auth-product": {
+    "runtime": [
+      "createProductLogin"
+    ],
+    "types": [
+      "ProductLoginOptions",
+      "createProductLogin"
+    ],
+    "typesHash": "0aa5aa7570103d8d"
+  },
+  "./auth-oauth": {
+    "runtime": [
+      "OAuthLoginError",
+      "PENDING_LOGIN_TTL_MS",
+      "createOAuthClient"
+    ],
+    "types": [
+      "OAuthClientOptions",
+      "OAuthLoginError",
+      "OAuthLoginErrorCode",
+      "OAuthProfile",
+      "OAuthTokens",
+      "PENDING_LOGIN_TTL_MS",
+      "createOAuthClient"
+    ],
+    "typesHash": "de667cb254c1b10e"
+  },
   "./auth-social": {
     "runtime": [
       "LAST_AUTH_METHOD_KEY",
@@ -571,6 +598,7 @@
       "SOCIAL_HANDOFF_TTL_MS",
       "completeSocialSignIn",
       "createHandoffVerifier",
+      "discoverSocialProviders",
       "fetchSocialProviders",
       "getLastAuthMethod",
       "handoffChallenge",
@@ -604,6 +632,7 @@
       "SocialErrorIntent",
       "SocialErrorMessages",
       "SocialProvider",
+      "SocialProviderDiscovery",
       "SocialSignInClient",
       "SocialSignInError",
       "SocialSignInRequest",
@@ -611,6 +640,7 @@
       "StartSocialSignInOptions",
       "completeSocialSignIn",
       "createHandoffVerifier",
+      "discoverSocialProviders",
       "fetchSocialProviders",
       "getLastAuthMethod",
       "handoffChallenge",
@@ -625,7 +655,7 @@
       "startSocialSignIn",
       "toSocialError"
     ],
-    "typesHash": "343793160da86cd7"
+    "typesHash": "f13d454cbcf1614d"
   },
   "./google-one-tap": {
     "runtime": [

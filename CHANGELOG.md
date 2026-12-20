@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.28.0 — 2026-12-20
+
+- Add a tab-scoped product sign-in and account connection client in `./auth-product`.
+
+- Add `./auth-oauth` for public OAuth clients with PKCE, isolated storage and single-use callbacks. Test coverage lives in `tests/auth/auth-oauth.node.test.ts`.
+
 ## 0.27.0 — 2026-12-20
 
 - `./auth-social` exposes `discoverSocialProviders` with distinct ready and unavailable outcomes. Browser and native sign-in send `requestSignUp` only on explicit enrollment.

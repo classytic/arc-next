@@ -48,6 +48,8 @@ const BUDGETS = {
   "./events": 2_000, // new subpath 0.17: write events for server caches
   "./auth-gate": 21_000, // raised 0.25: optimistic burst rule, useQuietMutation, awaitInvalidation/invalidateOnError (./mutation closure), freshness inheritance, same-origin baseUrl (20,625 B gz); new subpath 0.17: ./client's closure + the enable rule; raised 0.22: client.ts identity + header merge (19,563 B gz)
   "./auth-token": 1_500, // new subpath 0.17: bearer-token sessions (no local imports; ~0.6 kB gzip)
+  "./auth-product": 3_500,
+  "./auth-oauth": 5_000,
   "./auth-social": 5_200, // new subpath 0.22: social sign-in handoff, error intents, last method (~4.3 kB gz)
   "./google-one-tap": 7_700, // new subpath 0.22: ./auth-social's closure + the One Tap hook (~6.4 kB gz)
   "./ws": 24_000, // raised 0.16.0: shareAcrossTabs (BroadcastChannel leader election) landed in the ws.ts closure

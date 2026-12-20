@@ -1,25 +1,8 @@
-/**
- * `@classytic/arc-next/auth-social`: the client half of social sign-in against arc's `socialAuth()`
- * plugin on Better Auth, for apps that hold a bearer token (see `./auth-token`). Headless: no UI.
- *
- * The flow, end to end:
- * 1. {@link startSocialSignIn} mints a one-time verifier (kept in `sessionStorage`), sends its
- *    SHA-256 challenge as `additionalData.handoff`, and lets Better Auth redirect to the provider.
- * 2. The provider returns to the API; the API redirects the browser to the app's callback page with
- *    `#handoff=<code>` (a fragment: never sent to a server, never in a referrer).
- * 3. {@link completeSocialSignIn} on that page strips the fragment, posts `{ code, verifier }` to
- *    `<authBase>/social/handoff`, and stores the returned token.
- *
- * A failed callback lands on the error page with `?error=<code>`: {@link readSocialError} turns it
- * into a {@link SocialSignInError} with a UI intent. Server-safe: nothing touches `window` at import.
- *
- * React Native signs in with the provider's ID token instead of a redirect
- * ({@link signInWithIdToken}). Storage is injectable everywhere (`sessionStorage` /
- * `localStorage` by default on the web; an async store such as SecureStore on a device).
- */
+/** Bearer-only social sign-in for redirect handoffs and native provider tokens. */
 
 import type { NextFetchOptions } from "../client/client.js";
 import type { TokenStorage, TokenStore } from "./auth-token.js";
+import { challengeFor, localPath, verifierFor } from "./pkce.js";
 
 // ── Errors ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -144,24 +127,9 @@ export function readSocialError(
 
 // ── Redirect targets ────────────────────────────────────────────────────────────────────────────
 
-/**
- * `next` when it is a same-origin path (`/orders?tab=open`), else `fallback`. Refuses
- * protocol-relative (`//evil.com`), backslash (`/\evil.com`), scheme (`javascript:`, `https:`) and
- * control-character targets: the open-redirect shapes browsers would resolve off-site.
- */
+/** Return a same-origin path or the fallback for unsafe input. */
 export function safeNextPath(next: unknown, fallback = "/"): string {
-  if (typeof next !== "string" || next.length === 0 || next.length > 2048) return fallback;
-  if (!next.startsWith("/") || next.startsWith("//")) return fallback;
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: refusing control characters is the point
-  if (/[\\\u0000-\u001f\u007f]/.test(next)) return fallback;
-  try {
-    const base = "http://next.invalid";
-    const url = new URL(next, base);
-    if (url.origin !== base) return fallback;
-  } catch {
-    return fallback;
-  }
-  return next;
+  return localPath(next, fallback);
 }
 
 function originOf(appOrigin: string): string {
@@ -197,21 +165,14 @@ interface PendingHandoff {
   createdAt: number;
 }
 
-function base64url(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
 /** A fresh verifier: 32 random bytes, base64url (43 characters). */
 export function createHandoffVerifier(): string {
-  return base64url(crypto.getRandomValues(new Uint8Array(32)));
+  return verifierFor(crypto);
 }
 
 /** The challenge sent with the sign-in: base64url(SHA-256(verifier)), as PKCE S256. */
 export async function handoffChallenge(verifier: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-  return base64url(new Uint8Array(digest));
+  return challengeFor(crypto, verifier);
 }
 
 /** Key-value storage for the handoff verifier and the last sign-in method (sync or async). */
@@ -424,11 +385,7 @@ export interface StartSocialSignInOptions extends EnrollmentIntent {
   storage?: SocialStorage;
 }
 
-/**
- * Begin a redirect sign-in with a provider. Stores a fresh verifier in `sessionStorage`, sends its
- * challenge as `additionalData.handoff`, and returns `authClient.signIn.social()`'s result (the
- * client then navigates to the provider).
- */
+/** Start a provider redirect with a single-use verifier and validated return path. */
 export async function startSocialSignIn<R>(
   authClient: SocialSignInClient<R>,
   options: StartSocialSignInOptions,
@@ -494,11 +451,7 @@ export interface CompleteSocialSignInOptions {
   methodStorage?: SocialStorage;
 }
 
-/**
- * Finish a redirect sign-in on the callback page: read `#handoff=<code>`, strip it from the address
- * bar at once, consume the stored verifier, exchange both at `/social/handoff`, and store the token.
- * Call once per page load (in an effect); a second call finds no verifier and reports `expired-retry`.
- */
+/** Consume the callback fragment and stored verifier once, then store the resulting bearer. */
 export async function completeSocialSignIn(
   target: AuthTarget,
   tokens: TokenStore,
@@ -582,12 +535,7 @@ export type SignInWithIdTokenResult =
   | { ok: true; user: unknown; provider: string }
   | { ok: false; error: SocialSignInError };
 
-/**
- * Sign in with a provider ID token, the React Native path (no browser redirect, no DOM): sends
- * `signIn.social({ provider, idToken: { token, nonce } })`, stores the bearer token the server
- * issues in `tokens`, and remembers the method. Never throws; a refusal comes back as a
- * {@link SocialSignInError} with a UI intent.
- */
+/** Exchange a native provider ID token and nonce for a bearer. Refusals return a UI intent. */
 export async function signInWithIdToken(
   authClient: IdTokenSignInClient,
   tokens: TokenStore,
