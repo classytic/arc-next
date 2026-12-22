@@ -415,7 +415,7 @@
       "edgeRouteMatcher",
       "reservedSegments"
     ],
-    "typesHash": "dcb52c33beb7b61f"
+    "typesHash": "5893649545d1eb00"
   },
   "./edge-cache/cloudflare": {
     "runtime": [
@@ -571,7 +571,7 @@
       "ProductLoginOptions",
       "createProductLogin"
     ],
-    "typesHash": "0aa5aa7570103d8d"
+    "typesHash": "89fc1cfde69e43a6"
   },
   "./auth-oauth": {
     "runtime": [

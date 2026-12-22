@@ -40,6 +40,22 @@ export function createProductLogin(options: ProductLoginOptions) {
       signal: AbortSignal.timeout(15000),
       body: JSON.stringify(body),
     });
+    if (action === "finish" && result.status === 403) {
+      const refusal = await result.json().catch(() => null);
+      const code: unknown = refusal?.code;
+      // The product chooses its words from the code. The server's own text is never shown.
+      if (typeof code === "string" && /^[A-Z][A-Z0-9_]{2,63}$/.test(code)) {
+        const message =
+          code === "PRODUCT_LOGIN_STALE"
+            ? "Sign in again to connect this account."
+            : "Use your local sign-in to check your connected account.";
+        const email: unknown = refusal?.email;
+        throw Object.assign(new Error(message), {
+          code,
+          ...(typeof email === "string" && /^[^\s@]+@[^\s@]+$/.test(email) && { email }),
+        });
+      }
+    }
     if (result.status === 401 || result.status === 403) {
       throw new Error("Use your local sign-in to check your connected account.");
     }
@@ -50,9 +66,9 @@ export function createProductLogin(options: ProductLoginOptions) {
     return data as Record<string, unknown>;
   }
 
-  async function start(token?: string) {
+  async function start(token?: string, recent = false) {
     const link = token !== undefined;
-    const result = await post(link ? "link" : "start", {}, token);
+    const result = await post(link ? "link" : "start", recent ? { recent: true } : {}, token);
     const state = text(result.state),
       proof = text(result.proof);
     const target = new URL(text(result.url));
@@ -119,6 +135,7 @@ export function createProductLogin(options: ProductLoginOptions) {
 
   return {
     start: () => start(),
+    startRecent: () => start(undefined, true),
     startLink: (token: string) => start(text(token)),
     pending: (state: string) => Boolean(read(state)),
     async finish(callbackUrl: string) {

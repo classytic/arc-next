@@ -15,6 +15,8 @@
  *    `after()`-friendly: it returns a promise and never throws.
  * 3. The provider's own purge for deploys (see the Cloudflare adapter's `purgeEdgeHost`).
  *
+ * The lifetime covers the document alone; a router payload request (`rsc`) keeps Next's own headers.
+ *
  * Only pages that are the same for every visitor belong here. An edge header OVERRIDES Next's
  * `no-store` on a dynamic page, which is exactly why the list is explicit. Server-only (next.config,
  * route handlers, server actions); not part of the React Native surface.
@@ -70,7 +72,16 @@ export function edgeCacheControl(policy: EdgeCachePolicy): string {
 export interface EdgeHeaderRule {
   source: string;
   headers: Array<{ key: string; value: string }>;
+  /** The rule holds only for a request WITHOUT these headers. */
+  missing: Array<{ type: "header"; key: string }>;
 }
+
+/**
+ * Next's router asks for a page's payload at the page's own path, marked by the `rsc` header. CDNs
+ * ignore `Vary: rsc`, and a payload request without its `_rsc` parameter is answered by a redirect
+ * at the page's address: with an edge lifetime that redirect would be served to visitors as the page.
+ */
+const DOCUMENT_ONLY: EdgeHeaderRule["missing"] = [{ type: "header", key: "rsc" }];
 
 /**
  * Every static first URL segment of a Next `app/` directory (`dashboard`, `sign-in`, `courses`),
@@ -170,7 +181,9 @@ export function edgePageHeaders(options: EdgePageHeadersOptions): EdgeHeaderRule
     } catch (error) {
       throw new Error(`edgePageHeaders: cannot parse ${route}: ${(error as Error).message}`);
     }
-    if (hasStaticFirstSegment(tokens)) return { source: route, headers: [{ key: header, value }] };
+    if (hasStaticFirstSegment(tokens)) {
+      return { source: route, headers: [{ key: header, value }], missing: DOCUMENT_ONLY };
+    }
     if (!options.reserved) {
       throw new Error(
         `edgePageHeaders: ${route} starts with a dynamic segment; pass \`reserved\` ` +
@@ -195,7 +208,7 @@ export function edgePageHeaders(options: EdgePageHeadersOptions): EdgeHeaderRule
           `(${(error as Error).message}); start it with a static segment or a / parameter`,
       );
     }
-    return { source, headers: [{ key: header, value }] };
+    return { source, headers: [{ key: header, value }], missing: DOCUMENT_ONLY };
   });
 }
 

@@ -88,6 +88,11 @@ describe("edgePageHeaders", () => {
     expect(cached("/dashboarding")).toBe(true);
   });
 
+  it("gives a router payload request no edge lifetime, on static and dynamic routes", () => {
+    const rules = edgePageHeaders({ routes: ["/", "/:creator"], policy, reserved: ["dashboard"] });
+    for (const rule of rules) expect(rule.missing).toEqual([{ type: "header", key: "rsc" }]);
+  });
+
   it("defaults to the standard CDN-Cache-Control header", () => {
     const [rule] = edgePageHeaders({ routes: ["/"], policy: { maxAge: 60 } });
     expect(rule!.headers).toEqual([{ key: CDN_CACHE_CONTROL, value: "public, max-age=60" }]);

@@ -84,3 +84,48 @@ it.each(["&iss=https://other.test", "&error=access_denied", "&code=two"])(
     expect(send).toHaveBeenCalledTimes(1);
   },
 );
+
+it("requests fresh authentication only after an explicit step-up, without replaying the code", async () => {
+  const { login, send } = world();
+  await login.start();
+  send.mockResolvedValueOnce(Response.json({ code: "PRODUCT_LOGIN_STALE" }, { status: 403 }));
+  await expect(login.finish(callback)).rejects.toMatchObject({ code: "PRODUCT_LOGIN_STALE" });
+  await expect(login.finish(callback)).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(2);
+  await login.startRecent();
+  expect(send.mock.calls[2]?.[1]?.body).toBe(JSON.stringify({ recent: true }));
+  send.mockResolvedValueOnce(Response.json({ code: "SUSPENDED" }, { status: 403 }));
+  await expect(login.finish(callback)).rejects.toThrow(/local sign-in/);
+});
+
+it("names the product's own refusal, and ignores anything that is not a code", async () => {
+  for (const [body, code] of [
+    [{ code: "ASK_ADMINISTRATOR", message: "internal" }, "ASK_ADMINISTRATOR"],
+    [{ code: "<b>no</b>" }, undefined],
+    [null, undefined],
+  ] as const) {
+    const { login, send } = world();
+    await login.start();
+    send.mockResolvedValueOnce(Response.json(body, { status: 403 }));
+    const refusal = await login.finish(callback).catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(Error);
+    expect(refusal).toHaveProperty("message", expect.stringMatching(/local sign-in/));
+    expect((refusal as { code?: string }).code).toBe(code);
+  }
+});
+
+it("carries the person's own address with a refusal, and ignores anything that is not one", async () => {
+  for (const [email, expected] of [
+    ["me@example.test", "me@example.test"],
+    ["not an address", undefined],
+    [7, undefined],
+  ] as const) {
+    const { login, send } = world();
+    await login.start();
+    send.mockResolvedValueOnce(
+      Response.json({ code: "PRODUCT_LOGIN_EMAIL_IN_USE", email }, { status: 403 }),
+    );
+    const refusal = await login.finish(callback).catch((error: unknown) => error);
+    expect((refusal as { email?: string }).email).toBe(expected);
+  }
+});

@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.29.0 — 2026-12-22
+
+- Add `startRecent()` to `createProductLogin()` in `./auth-product`. A stale callback raises `PRODUCT_LOGIN_STALE` for an explicit retry. Ordinary sign-in and link requests keep their existing signatures.
+- `createProductLogin().finish()` carries the product server's refusal `code`, and the person's own `email` when the server sends it, on the error, so a page can say what to do next. Consumers: nothing to change.
+
+- **`edgePageHeaders` leaves router payload requests out** (`missing: rsc`). A payload request without its `_rsc` parameter is answered by a redirect at the page's own address, which a CDN would otherwise keep and serve as the page. Consumers: none; pass the returned rules through whole. Test: `tests/edge-cache/edge-cache.node.test.ts`.
 
 ## 0.28.0 — 2026-12-20
 
